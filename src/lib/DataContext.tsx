@@ -15,6 +15,12 @@ import { deletePhotos } from './photoStore';
 import { collectPhotoRefIds, droppedPhotoIds } from './photoRefs';
 import { todayIso, addDays, toIsoDate } from './date';
 import { recomputeAutoMilestones } from './milestones';
+import {
+  applyScheduleHistoryEdit,
+  isBacklogResolution,
+  lastCompletionWasBacklog,
+  type ScheduleHistoryEdit,
+} from './scheduleHistory';
 import { STATUS_ORDER } from './constants';
 
 // 3i — the Log ↔ Roster sync question, settled: one-way, forward-only,
@@ -93,6 +99,7 @@ interface DataContextValue {
   deleteScheduleTask: (id: string) => void;
   completeScheduleTask: (id: string) => void;
   failScheduleTask: (id: string) => void;
+  editScheduleHistory: (id: string, edit: ScheduleHistoryEdit) => void;
   addMilestone: (milestone: Milestone) => void;
   updateMilestone: (milestone: Milestone) => void;
   deleteMilestone: (id: string) => void;
@@ -287,7 +294,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const entryDay = toIsoDate(new Date(entry.date));
       const alreadyLinkedIds = new Set(tank.logs.flatMap((l) => l.completedScheduleTaskIds ?? []));
       const matchingTaskIds = tank.schedule
-        .filter((t) => t.lastCompletedDate === entryDay && !alreadyLinkedIds.has(t.id))
+        // A tracked reminder whose latest completion was a backlog one
+        // (see isBacklogResolution) deliberately never links, here or at
+        // click time — its lastCompletedDate is the day it was clicked, not
+        // a day it's known to have been done.
+        .filter((t) => t.lastCompletedDate === entryDay && !alreadyLinkedIds.has(t.id) && !lastCompletionWasBacklog(t))
         .map((t) => t.id);
 
       const finalEntry =
@@ -518,8 +529,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // fail to link. Only a real Complete links to today's log — a Fail
       // didn't actually happen, so there's nothing to attach.
       const matchingLog = tank.logs.find((l) => toIsoDate(new Date(l.date)) === today);
+      // A backlog completion (a tracked reminder resolving an occurrence
+      // older than today) links to nothing: today's log isn't a day it's
+      // known to have been done — see isBacklogResolution. Links that
+      // already exist are never touched by this.
+      const backlog = isBacklogResolution(task, task.dueDate, today);
       const logs =
-        outcome === 'completed' && matchingLog
+        outcome === 'completed' && matchingLog && !backlog
           ? tank.logs.map((l) =>
               l.id === matchingLog.id
                 ? { ...l, completedScheduleTaskIds: [...(l.completedScheduleTaskIds ?? []), id] }
@@ -537,6 +553,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   function failScheduleTask(id: string) {
     resolveScheduleTask(id, 'failed');
+  }
+
+  // After-the-fact edits to a reminder's completion history (the pencil on
+  // the Schedule page's day cards). All of the rules — what can be removed,
+  // what a flipped outcome does to the due date, how the 🔗 log link is
+  // taken back — live in lib/scheduleHistory.ts as a pure function; this
+  // only applies its result to the task and the logs in one save, so the
+  // task and the log it was linked to can't be left disagreeing.
+  function editScheduleHistory(id: string, edit: ScheduleHistoryEdit) {
+    if (!activeTank) return;
+    updateTank((tank) => {
+      const task = tank.schedule.find((t) => t.id === id);
+      if (!task) return tank;
+      const result = applyScheduleHistoryEdit(task, tank.logs, edit);
+      if (!result) return tank;
+      return {
+        ...tank,
+        schedule: tank.schedule.map((t) => (t.id === id ? result.task : t)),
+        logs: result.logs,
+      };
+    });
   }
 
   return (
@@ -567,6 +604,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         deleteScheduleTask,
         completeScheduleTask,
         failScheduleTask,
+        editScheduleHistory,
         addMilestone,
         updateMilestone,
         deleteMilestone,

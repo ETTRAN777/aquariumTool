@@ -12,6 +12,15 @@ import {
 } from '../lib/schedule';
 import type { ScheduleTask, Tank } from '../types';
 import Toast from '../components/Toast';
+import { isBacklogResolution } from '../lib/scheduleHistory';
+
+// Identifies the history entry whose pencil panel is open. A tracked entry is
+// addressed by its position in completionHistory (dates can repeat — a
+// stays-due Fail leaves the due date put, so a second Fail lands on the same
+// one); an untracked reminder only ever has its one lastCompletedDate mark.
+function historyKey(taskId: string, index: number | undefined): string {
+  return `${taskId}:${index ?? 'mark'}`;
+}
 
 // Preset recurrence intervals cover the common cases (daily feeding, weekly
 // water changes, biweekly dosing, monthly filter media swaps) without asking
@@ -74,6 +83,11 @@ interface CalendarOccurrence {
   task: ScheduleTask;
   date: string;
   kind: 'actual' | 'preview' | 'completed' | 'failed';
+  // Position in task.completionHistory for a tracked task's completed/failed
+  // mark, so the day card's pencil can edit exactly that entry. Absent for
+  // the single lastCompletedDate mark of an untracked task, which has no
+  // history to address.
+  historyIndex?: number;
 }
 
 function occurrencesInRange(
@@ -84,7 +98,12 @@ function occurrencesInRange(
 ): CalendarOccurrence[] {
   const occurrences: CalendarOccurrence[] = [];
   for (const t of schedule) {
-    if (t.done) continue;
+    // A finished one-off has nothing left to plot. A finished recurring
+    // series (completed or failed its last occurrence on/before its end
+    // date) has no actual or upcoming occurrence either, but its history
+    // marks still belong on the calendar — skipping the whole task made
+    // every mark vanish the moment the final occurrence was resolved.
+    if (t.done && !t.recurrenceDays) continue;
     // A one-off task with no honest corrected date (effectiveDueDate
     // returns null — see its own comment in schedule.ts) still gets
     // plotted at its own raw dueDate rather than hidden from the
@@ -94,12 +113,12 @@ function occurrencesInRange(
     // now navigates to it, rather than a second, separate edit surface.
     const effective = effectiveDueDate(t, anchorDate) ?? t.dueDate;
     const cap = t.endDate && t.endDate < rangeEnd ? t.endDate : rangeEnd;
-    if (effective >= rangeStart && effective <= rangeEnd && (!t.endDate || effective <= t.endDate)) {
+    if (!t.done && effective >= rangeStart && effective <= rangeEnd && (!t.endDate || effective <= t.endDate)) {
       occurrences.push({ task: t, date: effective, kind: 'actual' });
     }
     if (t.recurrenceDays) {
       let d = effective;
-      while (true) {
+      while (!t.done) {
         d = addDays(d, t.recurrenceDays);
         if (d > cap) break;
         if (d >= rangeStart) occurrences.push({ task: t, date: d, kind: 'preview' });
@@ -112,10 +131,11 @@ function occurrencesInRange(
       // has no completionHistory at all, so it falls back to the
       // original single-dot lastCompletedDate behavior unchanged.
       if (t.trackCompletionHistory && t.completionHistory) {
-        for (const entry of t.completionHistory) {
-          if (entry.date === effective) continue; // same guard as below
+        for (let i = 0; i < t.completionHistory.length; i++) {
+          const entry = t.completionHistory[i];
+          if (!t.done && entry.date === effective) continue; // same guard as below
           if (entry.date >= rangeStart && entry.date <= rangeEnd) {
-            occurrences.push({ task: t, date: entry.date, kind: entry.outcome });
+            occurrences.push({ task: t, date: entry.date, kind: entry.outcome, historyIndex: i });
           }
         }
       } else if (
@@ -130,7 +150,7 @@ function occurrencesInRange(
         // completion, which would otherwise double up as both an 'actual'
         // and a 'completed' entry for one occurrence.
         t.lastCompletedDate &&
-        t.lastCompletedDate !== effective &&
+        (t.done || t.lastCompletedDate !== effective) &&
         t.lastCompletedDate >= rangeStart &&
         t.lastCompletedDate <= rangeEnd
       ) {
@@ -158,9 +178,16 @@ export default function Schedule() {
 }
 
 function ScheduleView({ activeTank }: { activeTank: Tank }) {
-  const { addScheduleTask, updateScheduleTask, deleteScheduleTask, completeScheduleTask, failScheduleTask } =
-    useData();
+  const {
+    addScheduleTask,
+    updateScheduleTask,
+    deleteScheduleTask,
+    completeScheduleTask,
+    failScheduleTask,
+    editScheduleHistory,
+  } = useData();
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [historyEdit, setHistoryEdit] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [justLinked, setJustLinked] = useState<string | null>(null);
   const { pendingId: pendingDeleteId, handleClick: handleDeleteClick } = useConfirmDelete();
@@ -180,9 +207,13 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
 
   function handleComplete(task: ScheduleTask) {
     const today = todayIso();
-    const hadMatchingLog = tank.logs.some((l) => toIsoDate(new Date(l.date)) === today);
+    // Mirrors completeScheduleTask: a backlog completion doesn't link, so
+    // the "linked" note below mustn't claim a link that wasn't made.
+    const willLink =
+      tank.logs.some((l) => toIsoDate(new Date(l.date)) === today) &&
+      !isBacklogResolution(task, task.dueDate, today);
     completeScheduleTask(task.id);
-    if (hadMatchingLog) {
+    if (willLink) {
       setJustLinked(task.id);
       setTimeout(() => setJustLinked((cur) => (cur === task.id ? null : cur)), 3500);
     }
@@ -192,6 +223,28 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
   // so there's nothing to attach to today's log.
   function handleFail(task: ScheduleTask) {
     failScheduleTask(task.id);
+  }
+
+  // Whether a log entry currently carries this task's 🔗 link from its last
+  // completion — only used to tell the person, before they confirm a
+  // removal, that the link will come off too.
+  function logLinkedFor(task: ScheduleTask): boolean {
+    return (
+      !!task.lastCompletedDate &&
+      tank.logs.some(
+        (l) =>
+          toIsoDate(new Date(l.date)) === task.lastCompletedDate &&
+          (l.completedScheduleTaskIds ?? []).includes(task.id)
+      )
+    );
+  }
+
+  // Removing the newest entry puts the reminder back on that date (see
+  // lib/scheduleHistory.ts), which is the same day this card is on — so the
+  // person lands on the live, completable occurrence right where they were.
+  function removeNewestEntry(task: ScheduleTask) {
+    setHistoryEdit(null);
+    editScheduleHistory(task.id, { kind: 'remove-latest' });
   }
 
   const active = schedule.filter((t) => !t.done);
@@ -215,13 +268,15 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
 
   const occurrencesByDate = useMemo(() => {
     const map = new Map<string, CalendarOccurrence[]>();
-    for (const occ of occurrencesInRange(active, gridStart, gridEnd, anchorDate)) {
+    // The whole schedule, not just `active`: a finished recurring series
+    // still has its history marks to show (see occurrencesInRange).
+    for (const occ of occurrencesInRange(schedule, gridStart, gridEnd, anchorDate)) {
       const list = map.get(occ.date) ?? [];
       list.push(occ);
       map.set(occ.date, list);
     }
     return map;
-  }, [active, gridStart, gridEnd, anchorDate]);
+  }, [schedule, gridStart, gridEnd, anchorDate]);
 
   const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleDateString(undefined, {
     month: 'long',
@@ -241,6 +296,7 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
     setSelectedDate(dateStr);
     setShowAdd(false);
     setEditingId(null);
+    setHistoryEdit(null);
   }
 
   const selectedOccurrences = (occurrencesByDate.get(selectedDate) ?? []).sort((a, b) =>
@@ -329,6 +385,7 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                   setSelectedDate(dateStr);
                   setShowAdd(false);
                   setEditingId(null);
+                  setHistoryEdit(null);
                 }}
                 className={`relative min-h-16 sm:min-h-20 rounded-md border p-1.5 text-left transition-colors flex flex-col gap-1 ${
                   isSelected
@@ -477,8 +534,13 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
               // staysDue is only possible when the occurrence itself is
               // a fail, so this only ever hides the caption on that case.
               const staysDueFail = isFail && task.onMissedCycle === 'staysDue';
+              const editKey = historyKey(task.id, occ.historyIndex);
+              const editingThis = historyEdit === editKey;
               return (
-                <li key={`${task.id}-${occ.kind}`} className="card p-3 opacity-70">
+                <li
+                  key={`${task.id}-${occ.kind}-${occ.historyIndex ?? 'mark'}`}
+                  className={`card p-3 ${editingThis ? '' : 'opacity-70'}`}
+                >
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className={isFail ? 'text-coral text-sm' : 'text-moss text-sm'}>
                       {isFail ? '✕' : '✓'}
@@ -502,8 +564,24 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                     {!isFail && justLinked === task.id && (
                       <span className="text-[11px] text-moss-light">🔗 linked to today's log</span>
                     )}
+                    {/* History used to be permanent. The pencil opens an inline
+                        panel to flip this result or take it back — see
+                        lib/scheduleHistory.ts for exactly what each edit does. */}
+                    <button
+                      type="button"
+                      onClick={() => setHistoryEdit(editingThis ? null : editKey)}
+                      className="btn-icon ml-auto"
+                      aria-label="Edit history entry"
+                      aria-expanded={editingThis}
+                    >
+                      ✎
+                    </button>
                   </div>
-                  {staysDueFail ? (
+                  {task.done ? (
+                    <p className="text-[11px] text-foam-dim/50 mt-1.5">
+                      That was the last one — this series is finished.
+                    </p>
+                  ) : staysDueFail ? (
                     <p className="text-[11px] text-coral/80 mt-1.5">
                       Still due — marking it failed doesn't move this one on.
                     </p>
@@ -521,6 +599,34 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                       </p>
                     )
                   )}
+                  {editingThis &&
+                    (occ.historyIndex !== undefined ? (
+                      <HistoryEditPanel
+                        task={task}
+                        index={occ.historyIndex}
+                        removing={pendingDeleteId === `hist:${editKey}`}
+                        logLinked={logLinkedFor(task)}
+                        onSetOutcome={(outcome) =>
+                          editScheduleHistory(task.id, { kind: 'set-outcome', index: occ.historyIndex!, outcome })
+                        }
+                        onRemove={() => handleDeleteClick(`hist:${editKey}`, () => removeNewestEntry(task))}
+                        onGoToNewest={() => {
+                          const h = task.completionHistory ?? [];
+                          jumpTo(h[h.length - 1].date);
+                        }}
+                      />
+                    ) : (
+                      <ClearMarkPanel
+                        removing={pendingDeleteId === `hist:${editKey}`}
+                        logLinked={logLinkedFor(task)}
+                        onClear={() =>
+                          handleDeleteClick(`hist:${editKey}`, () => {
+                            setHistoryEdit(null);
+                            editScheduleHistory(task.id, { kind: 'clear-mark' });
+                          })
+                        }
+                      />
+                    ))}
                 </li>
               );
             }
@@ -578,6 +684,16 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
             const deleting = pendingDeleteId === task.id;
             const tracked = !!task.trackCompletionHistory && !!task.recurrenceDays;
             const missed = tracked ? missedCycleCount(task) : 0;
+            // A stays-due Fail leaves the due date where it was, so its history
+            // entry lands on this very occurrence's date and the calendar
+            // (rightly) doesn't draw a second mark for it. That also left it
+            // with no pencil anywhere, so a mis-clicked Fail on a stays-due
+            // reminder could never be taken back — this surfaces it here.
+            const newestIdx = (task.completionHistory?.length ?? 0) - 1;
+            const hiddenNewest =
+              tracked && newestIdx >= 0 && task.completionHistory![newestIdx].date === occ.date ? newestIdx : undefined;
+            const hiddenKey = hiddenNewest !== undefined ? historyKey(task.id, hiddenNewest) : null;
+            const hiddenOpen = hiddenKey !== null && historyEdit === hiddenKey;
 
             return (
               <li key={task.id} className="card p-4">
@@ -643,6 +759,21 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                         Last done {parseIsoDate(task.lastCompletedDate).toLocaleDateString()}
                       </p>
                     )}
+                    {hiddenKey !== null && hiddenNewest !== undefined && (
+                      <p className="text-[11px] text-foam-dim/70 mt-1 flex items-center gap-1.5">
+                        {task.completionHistory![hiddenNewest].outcome === 'failed' ? '✕ Marked failed' : '✓ Marked done'}{' '}
+                        for this date.
+                        <button
+                          type="button"
+                          onClick={() => setHistoryEdit(hiddenOpen ? null : hiddenKey)}
+                          className="btn-icon"
+                          aria-label="Edit history entry"
+                          aria-expanded={hiddenOpen}
+                        >
+                          ✎
+                        </button>
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -658,6 +789,19 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                     </button>
                   </div>
                 </div>
+                {hiddenOpen && hiddenNewest !== undefined && hiddenKey !== null && (
+                  <HistoryEditPanel
+                    task={task}
+                    index={hiddenNewest}
+                    removing={pendingDeleteId === `hist:${hiddenKey}`}
+                    logLinked={logLinkedFor(task)}
+                    onSetOutcome={(outcome) =>
+                      editScheduleHistory(task.id, { kind: 'set-outcome', index: hiddenNewest, outcome })
+                    }
+                    onRemove={() => handleDeleteClick(`hist:${hiddenKey}`, () => removeNewestEntry(task))}
+                    onGoToNewest={() => undefined}
+                  />
+                )}
               </li>
             );
           })}
@@ -721,7 +865,7 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
 
       {finished.length > 0 && (
         <div className="pt-4 border-t border-moss/15">
-          <p className="field-label mb-2">Completed one-offs</p>
+          <p className="field-label mb-2">Completed</p>
           <ul className="space-y-1.5">
             {finished.map((task) => (
               <li
@@ -730,6 +874,14 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="line-through truncate">{task.label}</span>
+                  {task.recurrenceDays && (
+                    <span className="shrink-0 text-foam-dim/50">
+                      series finished
+                      {task.completionHistory && task.completionHistory.length > 0
+                        ? ` · ${task.completionHistory.length} logged`
+                        : ''}
+                    </span>
+                  )}
                   {justLinked === task.id && (
                     <span className="text-moss-light shrink-0">🔗 linked to today's log</span>
                   )}
@@ -751,6 +903,121 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+// Inline panel under a tracked history entry on its day card. Flip the result
+// either way; remove only when it's the newest entry (an undo is only
+// well-defined for the latest click — the rules and the reasons are in
+// lib/scheduleHistory.ts). For an older entry the remove control is replaced
+// by a pointer to the newest one, since removing newest-first is how you get
+// back to it.
+function HistoryEditPanel({
+  task,
+  index,
+  removing,
+  logLinked,
+  onSetOutcome,
+  onRemove,
+  onGoToNewest,
+}: {
+  task: ScheduleTask;
+  index: number;
+  removing: boolean;
+  logLinked: boolean;
+  onSetOutcome: (outcome: 'completed' | 'failed') => void;
+  onRemove: () => void;
+  onGoToNewest: () => void;
+}) {
+  const history = task.completionHistory ?? [];
+  const entry = history[index];
+  if (!entry) return null;
+  const newest = history[history.length - 1];
+  const isNewest = index === history.length - 1;
+  const when = parseIsoDate(entry.date).toLocaleDateString();
+
+  const effects = [`puts the reminder back to being due on ${when}`];
+  if (task.done) effects.push('reopens the series');
+  if (logLinked && entry.outcome === 'completed') effects.push("unlinks it from that day's log");
+  const removeNote = `Removing this entry ${effects.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`;
+
+  return (
+    <div className="mt-3 pt-3 border-t border-moss/15 space-y-3">
+      <div>
+        <p className="field-label">Result for {when}</p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            aria-pressed={entry.outcome === 'completed'}
+            onClick={() => onSetOutcome('completed')}
+            className={`btn text-xs py-1.5 px-3 ${entry.outcome === 'completed' ? 'btn-secondary' : 'btn-ghost'}`}
+          >
+            ✓ Completed
+          </button>
+          <button
+            type="button"
+            aria-pressed={entry.outcome === 'failed'}
+            onClick={() => onSetOutcome('failed')}
+            className={`btn text-xs py-1.5 px-3 ${entry.outcome === 'failed' ? 'btn-outline-danger' : 'btn-ghost'}`}
+          >
+            ✕ Failed
+          </button>
+        </div>
+        {isNewest && task.onMissedCycle === 'staysDue' && (
+          <p className="text-[11px] text-foam-dim/60 mt-1.5">
+            This reminder stays due when missed, so changing its newest result also moves its due date to match.
+          </p>
+        )}
+      </div>
+      <div>
+        {isNewest ? (
+          <>
+            <button type="button" onClick={onRemove} className="btn btn-outline-danger text-xs py-1.5 px-3">
+              {removing ? 'Confirm?' : 'Remove this entry'}
+            </button>
+            <p className="text-[11px] text-foam-dim/60 mt-1.5">{removeNote}</p>
+          </>
+        ) : (
+          <>
+            <p className="text-[11px] text-foam-dim/60">
+              Only the newest entry can be removed — remove the newer ones first.
+            </p>
+            <button type="button" onClick={onGoToNewest} className="btn btn-ghost text-xs py-1 px-2 mt-1">
+              Go to the newest entry ({parseIsoDate(newest.date).toLocaleDateString()})
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// A reminder that doesn't track history only ever has the one
+// lastCompletedDate mark, so there's no result to flip and nothing to step
+// back through — clearing the mark is the only edit, and the due date stays
+// put (where it was before the completion rolled it forward was never kept).
+function ClearMarkPanel({
+  removing,
+  logLinked,
+  onClear,
+}: {
+  removing: boolean;
+  logLinked: boolean;
+  onClear: () => void;
+}) {
+  return (
+    <div className="mt-3 pt-3 border-t border-moss/15 space-y-2">
+      <p className="text-[11px] text-foam-dim/60">
+        This reminder doesn't track completion history, so there's only this one mark. Turn on "Track completion
+        history" in its edit form to keep a full history you can edit.
+      </p>
+      <button type="button" onClick={onClear} className="btn btn-outline-danger text-xs py-1.5 px-3">
+        {removing ? 'Confirm?' : 'Clear this mark'}
+      </button>
+      <p className="text-[11px] text-foam-dim/60">
+        The due date stays where it is{logLinked ? ", and the link to that day's log comes off" : ''}.
+      </p>
     </div>
   );
 }
