@@ -77,7 +77,7 @@ export default function JsonDocs() {
                 of detail you have). It can talk through what the app actually does, help you think
                 through a plan, and — once you're ready — generate a file you bring in from the{' '}
                 <span className="text-foam">New Tank</span> screen's{' '}
-                <span className="text-foam">"Import a tank from a backup file"</span> section — works
+                <span className="text-foam">"Already have something?"</span> section — works
                 even as a brand-new user with no existing tanks.
               </p>
             </div>

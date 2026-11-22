@@ -446,6 +446,7 @@ The file must be a single JSON object:
 | milestones | array of Milestone | no, can be \`[]\` or omitted | For a **new** tank plan generated from scratch: always output as \`[]\` — like \`logs\`, these are user-authored moments, never generated. See below |
 | rosterGroups | array of string | no | The user's own roster groups, in the order the Roster shows them. Omit for a new generated plan |
 | rosterGroupScopes | object | no | Map of group name to the roster category filter it was created under (livestock, plant, hardscape, substrate, equipment); such a group shows only under All and that category. Groups without an entry show under every filter. Omit for a new generated plan |
+| startedAs | string | no | **Never set this in a generated plan** — omit it. \`"idea"\`, \`"setup"\` or \`"running"\`: which starting point the user chose on the New Tank screen. It is written by the app when a person creates a tank there and is only ever read back from an export, so an AI-generated or edited plan should leave it out (or carry it through unchanged when editing an existing tank) |
 
 ## CustomFieldDef
 

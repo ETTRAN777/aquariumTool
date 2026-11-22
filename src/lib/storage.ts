@@ -835,6 +835,13 @@ function normalizeTank(raw: any): { tank: Tank; warnings: string[] } {
   // names is in it (see reconcileGroups).
   const reconciled = reconcileGroups(roster, raw.rosterGroups, raw.rosterGroupScopes);
 
+  // Optional record of how the tank was started (see Tank.startedAs). Anything that
+  // isn't one of the three known values is dropped rather than guessed at.
+  const startedAs =
+    raw.startedAs === 'idea' || raw.startedAs === 'setup' || raw.startedAs === 'running'
+      ? raw.startedAs
+      : undefined;
+
   const tank: Tank = {
     id,
     name,
@@ -853,6 +860,7 @@ function normalizeTank(raw: any): { tank: Tank; warnings: string[] } {
     waterType: raw.waterType === 'saltwater' ? 'saltwater' : 'freshwater',
     ...(reconciled.rosterGroups.length > 0 ? { rosterGroups: reconciled.rosterGroups } : {}),
     ...(Object.keys(reconciled.rosterGroupScopes).length > 0 ? { rosterGroupScopes: reconciled.rosterGroupScopes } : {}),
+    ...(startedAs ? { startedAs } : {}),
   };
 
   return { tank, warnings };

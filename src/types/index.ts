@@ -283,6 +283,10 @@ export interface ScheduleTask {
   completionHistory?: ScheduleCompletionEntry[];
 }
 
+// The three starting points on the New Tank screen, as stable identifiers that
+// don't depend on what the cards are called on screen.
+export type TankStartedAs = 'idea' | 'setup' | 'running';
+
 export interface Tank {
   id: string;
   name: string;
@@ -318,6 +322,16 @@ export interface Tank {
   // name. A group listed here shows only under "All" and that category; a
   // group with no entry (created under "All") shows under every filter.
   rosterGroupScopes?: Record<string, RosterItem['category']>;
+  // Which starting point the user chose on the New Tank screen: still deciding what
+  // goes in it ('idea'), getting it ready ('setup') or already up and running
+  // ('running'). Written once when the tank is created and never edited. It exists
+  // because the routes behind those choices otherwise leave identical data behind
+  // (the three no-template ones make the same empty tank), so it cannot be worked
+  // out later. It is a starting point, not a classification: its only job is to
+  // shape the Dashboard's first arrangement, after which how the tank is actually
+  // used decides. Absent on tanks created before it existed, on imports that don't
+  // carry it, and on AI-generated plans, all of which are judged from their data.
+  startedAs?: TankStartedAs;
 }
 
 // --- Recommended-roster questionnaire ---

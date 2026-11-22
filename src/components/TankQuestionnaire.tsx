@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Question, QuestionNode, QuestionOption, RecommendedRosterItem } from '../types';
 
 export default function TankQuestionnaire({
@@ -7,17 +7,31 @@ export default function TankQuestionnaire({
   onComplete,
   onSkip,
   onExit,
+  onStage,
+  exitLabel = '← Change template',
 }: {
   root: Question;
   sizeGallons: number;
   onComplete: (items: RecommendedRosterItem[]) => void;
   onSkip: () => void;
   onExit: () => void;
+  // Optional: told true while the results screen (the recommended items) is
+  // showing and false while questions are, so the page around it can show where
+  // along the path someone is.
+  onStage?: (atResults: boolean) => void;
+  // What the leave-the-first-question button says. It used to always mean going
+  // back to the template picker; once size is asked before the questions it
+  // means going back to the size question instead.
+  exitLabel?: string;
 }) {
   // History stack, not just "current node" — lets Back actually rewind
   // instead of just resetting to the start.
   const [history, setHistory] = useState<QuestionNode[]>([root]);
   const current = history[history.length - 1];
+
+  useEffect(() => {
+    onStage?.(current.kind !== 'question');
+  }, [current.kind, onStage]);
 
   function selectOption(opt: QuestionOption) {
     setHistory((h) => [...h, opt.next]);
@@ -36,7 +50,7 @@ export default function TankQuestionnaire({
           </button>
         ) : (
           <button type="button" onClick={onExit} className="btn-icon">
-            ← Change template
+            {exitLabel}
           </button>
         )}
         <button type="button" onClick={onSkip} className="text-xs text-amber hover:underline">
