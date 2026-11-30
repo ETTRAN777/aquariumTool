@@ -10,6 +10,7 @@ import ConfirmModal from '../components/ConfirmModal';
 import Toast from '../components/Toast';
 import RosterHighlightPicker from '../components/RosterHighlightPicker';
 import TankPhoto from '../components/TankPhoto';
+import { waterParamFullLabel } from '../lib/waterParams';
 
 export default function Log() {
   const { activeTank, addLogEntry, updateLogEntry, deleteLogEntry, addMilestone, deleteMilestone } = useData();
@@ -330,18 +331,7 @@ function formatValue(val: CustomFieldValue): string {
 }
 
 function paramLabel(key: string) {
-  const labels: Record<string, string> = {
-    temperature: 'Temp °F',
-    ph: 'pH',
-    gh: 'GH',
-    kh: 'KH',
-    tds: 'TDS',
-    ammonia: 'NH₃',
-    nitrite: 'NO₂',
-    nitrate: 'NO₃',
-    salinity: 'Salinity (SG)',
-  };
-  return labels[key] ?? key;
+  return waterParamFullLabel(key);
 }
 
 function EntryForm({
@@ -727,26 +717,26 @@ function EntryForm({
       <div>
         <p className="field-label">Water parameters</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <ParamInput label="Temp °F" value={params.temperature} onChange={(v) => setParam('temperature', v)} />
-          <ParamInput label="pH" step="0.1" value={params.ph} onChange={(v) => setParam('ph', v)} />
+          <ParamInput label={waterParamFullLabel('temperature')} value={params.temperature} onChange={(v) => setParam('temperature', v)} />
+          <ParamInput label={waterParamFullLabel('ph')} step="0.1" value={params.ph} onChange={(v) => setParam('ph', v)} />
           {waterType === 'freshwater' && (
             <>
-              <ParamInput label="GH" value={params.gh} onChange={(v) => setParam('gh', v)} />
-              <ParamInput label="KH" value={params.kh} onChange={(v) => setParam('kh', v)} />
-              <ParamInput label="TDS" value={params.tds} onChange={(v) => setParam('tds', v)} />
+              <ParamInput label={waterParamFullLabel('gh')} value={params.gh} onChange={(v) => setParam('gh', v)} />
+              <ParamInput label={waterParamFullLabel('kh')} value={params.kh} onChange={(v) => setParam('kh', v)} />
+              <ParamInput label={waterParamFullLabel('tds')} value={params.tds} onChange={(v) => setParam('tds', v)} />
             </>
           )}
           {waterType === 'saltwater' && (
             <ParamInput
-              label="Salinity (SG)"
+              label={waterParamFullLabel('salinity')}
               step="0.001"
               value={params.salinity}
               onChange={(v) => setParam('salinity', v)}
             />
           )}
-          <ParamInput label="NH₃" step="0.1" value={params.ammonia} onChange={(v) => setParam('ammonia', v)} />
-          <ParamInput label="NO₂" step="0.1" value={params.nitrite} onChange={(v) => setParam('nitrite', v)} />
-          <ParamInput label="NO₃" value={params.nitrate} onChange={(v) => setParam('nitrate', v)} />
+          <ParamInput label={waterParamFullLabel('ammonia')} step="0.1" value={params.ammonia} onChange={(v) => setParam('ammonia', v)} />
+          <ParamInput label={waterParamFullLabel('nitrite')} step="0.1" value={params.nitrite} onChange={(v) => setParam('nitrite', v)} />
+          <ParamInput label={waterParamFullLabel('nitrate')} value={params.nitrate} onChange={(v) => setParam('nitrate', v)} />
         </div>
       </div>
 

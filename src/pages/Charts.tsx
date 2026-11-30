@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import { useData } from '../lib/DataContext';
 import { MOOD_LABELS, MOOD_ORDER, moodToScore } from '../lib/constants';
+import { waterParamFullLabel } from '../lib/waterParams';
 
 const COLORS = {
   ph: '#E8A23D',
@@ -18,9 +19,16 @@ const COLORS = {
   nitrite: '#5C8A6C',
   nitrate: '#C9A876',
   tds: '#EDF3EE',
+  gh: '#5C8A6C',
+  kh: '#C9A876',
   salinity: '#7FB3D5',
   temperature: '#E8A23D',
 };
+
+// The order the nitrogen cycle runs in. Recharts sorts a legend and a tooltip
+// alphabetically by name unless told otherwise, which used to give the right order
+// by luck (NH₃, NO₂, NO₃) and with the full names would put nitrate before nitrite.
+const NITROGEN_ORDER = ['ammonia', 'nitrite', 'nitrate'];
 
 // Cycled through for however many numeric custom fields a tank defines.
 const CUSTOM_FIELD_COLORS = ['#E8A23D', '#5C8A6C', '#C9A876', '#B85C4A', '#3F6B4F', '#EDF3EE'];
@@ -63,6 +71,8 @@ export default function Charts() {
       week: l.weekLabel,
       date: new Date(l.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
       ph: l.params?.ph,
+      gh: l.params?.gh,
+      kh: l.params?.kh,
       ammonia: l.params?.ammonia,
       nitrite: l.params?.nitrite,
       nitrate: l.params?.nitrate,
@@ -149,28 +159,38 @@ export default function Charts() {
   }
 
   // Each chart checks only the fields it actually plots, so logging just
-  // temperature (say) doesn't leave the Nitrogen or pH/TDS cards rendering
-  // mostly-empty — they simply don't show until they have their own data.
-  const hasNitrogenData = chartData.some(
-    (d) => d.ammonia !== undefined || d.nitrite !== undefined || d.nitrate !== undefined
-  );
-  const isSaltwater = activeTank.waterType === 'saltwater';
-  const hasPhTdsData = chartData.some(
-    (d) => d.ph !== undefined || (isSaltwater ? d.salinity !== undefined : d.tds !== undefined)
-  );
-  const hasTemperatureData = chartData.some((d) => d.temperature !== undefined);
-  const hasCustomData = numericFields.some((f) => chartData.some((d) => d[f.id] !== undefined));
-  const hasMoodData = chartData.some((d) => d.mood !== undefined);
-  const chartedBooleanFields = booleanFields.filter((f) =>
-    chartData.some((d) => d[f.id] === 1)
-  );
+  // temperature (say) doesn't leave the other cards rendering mostly empty: a
+  // chart simply doesn't show until it has data of its own. That check is the
+  // whole rule. The tank's water type is deliberately not part of it: the type only
+  // decides which fields the Log form offers for NEW entries, so a tank switched
+  // from saltwater to freshwater in Settings still draws the salinity it logged
+  // while it was saltwater (and the reverse for TDS, GH and KH), as history.
+  const has = (...keys: string[]) => chartData.some((d) => keys.some((k) => d[k] !== undefined));
+  const hasNitrogenData = has('ammonia', 'nitrite', 'nitrate');
+  const hasPhData = has('ph');
+  const hasTdsData = has('tds');
+  const hasSalinityData = has('salinity');
+  const hasHardnessData = has('gh', 'kh');
+  const hasTemperatureData = has('temperature');
+  const hasMoodData = has('mood');
+  // Colors are keyed to a field's position among ALL the tank's fields, so a
+  // field's color doesn't change when another one gains its first reading.
+  const chartedNumericFields = numericFields
+    .map((f, i) => ({ f, color: CUSTOM_FIELD_COLORS[i % CUSTOM_FIELD_COLORS.length] }))
+    .filter(({ f }) => has(f.id));
+  const chartedBooleanFields = booleanFields
+    .map((f, i) => ({ f, color: CUSTOM_FIELD_COLORS[i % CUSTOM_FIELD_COLORS.length] }))
+    .filter(({ f }) => chartData.some((d) => d[f.id] === 1));
 
   if (
     !hasNitrogenData &&
-    !hasPhTdsData &&
+    !hasPhData &&
+    !hasTdsData &&
+    !hasSalinityData &&
+    !hasHardnessData &&
     !hasTemperatureData &&
-    !hasCustomData &&
     !hasMoodData &&
+    chartedNumericFields.length === 0 &&
     chartedBooleanFields.length === 0
   ) {
     return (
@@ -184,6 +204,44 @@ export default function Charts() {
       </div>
     );
   }
+
+  // The pieces every chart shares. These are plain elements, not components,
+  // because recharts only recognizes its own element types as a chart's children.
+  const grid = <CartesianGrid strokeDasharray="3 3" stroke="#3F6B4F33" />;
+  const xAxis = (
+    <XAxis
+      dataKey="index"
+      type="number"
+      domain={[visStart, visEnd]}
+      allowDataOverflow
+      ticks={visIndices}
+      tickFormatter={formatIndexAsDate}
+      stroke="#C9D6CE"
+      fontSize={11}
+    />
+  );
+  const line = (
+    dataKey: string,
+    name: string,
+    stroke: string,
+    opts?: { type?: 'monotone' | 'stepAfter'; dot?: number }
+  ) => (
+    <Line
+      key={dataKey}
+      type={opts?.type ?? 'monotone'}
+      dataKey={dataKey}
+      name={name}
+      stroke={stroke}
+      strokeWidth={2}
+      dot={{ r: opts?.dot ?? 3 }}
+      connectNulls
+      isAnimationActive={false}
+    />
+  );
+  // Fit the Y axis to the data (plus a little room) instead of starting at zero.
+  // A parameter that barely moves, pH at 7.0 to 7.4 say, is a flat line against a
+  // zero-based axis, which is what sharing an axis with TDS was already doing to it.
+  const fit = (pad: number): [string, string] => [`dataMin - ${pad}`, `dataMax + ${pad}`];
 
   return (
     <div className="max-w-4xl mx-auto space-y-10">
@@ -212,50 +270,80 @@ export default function Charts() {
       {hasNitrogenData && (
         <ChartCard title="Nitrogen cycle (ppm)" onWheel={handleWheel}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#3F6B4F33" />
-            <XAxis
-              dataKey="index"
-              type="number"
-              domain={[visStart, visEnd]}
-              allowDataOverflow
-              ticks={visIndices}
-              tickFormatter={formatIndexAsDate}
-              stroke="#C9D6CE"
-              fontSize={11}
-            />
+            {grid}
+            {xAxis}
             <YAxis stroke="#C9D6CE" fontSize={11} />
-            <Tooltip content={DarkTooltip} isAnimationActive={false} />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Line type="monotone" dataKey="ammonia" name="NH₃" stroke={COLORS.ammonia} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
-            <Line type="monotone" dataKey="nitrite" name="NO₂" stroke={COLORS.nitrite} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
-            <Line type="monotone" dataKey="nitrate" name="NO₃" stroke={COLORS.nitrate} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
+            <Tooltip
+              content={DarkTooltip}
+              isAnimationActive={false}
+              itemSorter={(item) => NITROGEN_ORDER.indexOf(String(item.dataKey))}
+            />
+            <Legend wrapperStyle={{ fontSize: 12 }} itemSorter={null} />
+            {line('ammonia', waterParamFullLabel('ammonia'), COLORS.ammonia)}
+            {line('nitrite', waterParamFullLabel('nitrite'), COLORS.nitrite)}
+            {line('nitrate', waterParamFullLabel('nitrate'), COLORS.nitrate)}
           </LineChart>
         </ChartCard>
       )}
 
-      {hasPhTdsData && (
-        <ChartCard title={isSaltwater ? 'pH & Salinity' : 'pH & TDS'} onWheel={handleWheel}>
+      {hasPhData && (
+        <ChartCard title="pH" onWheel={handleWheel}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#3F6B4F33" />
-            <XAxis
-              dataKey="index"
-              type="number"
-              domain={[visStart, visEnd]}
-              allowDataOverflow
-              ticks={visIndices}
-              tickFormatter={formatIndexAsDate}
+            {grid}
+            {xAxis}
+            <YAxis
               stroke="#C9D6CE"
               fontSize={11}
+              domain={fit(0.2)}
+              tickFormatter={(v: number) => Number(v).toFixed(1)}
             />
-            <YAxis stroke="#C9D6CE" fontSize={11} />
             <Tooltip content={DarkTooltip} isAnimationActive={false} />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Line type="monotone" dataKey="ph" name="pH" stroke={COLORS.ph} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
-            {isSaltwater ? (
-              <Line type="monotone" dataKey="salinity" name="Salinity (SG)" stroke={COLORS.salinity} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
-            ) : (
-              <Line type="monotone" dataKey="tds" name="TDS" stroke={COLORS.tds} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
-            )}
+            {line('ph', waterParamFullLabel('ph'), COLORS.ph)}
+          </LineChart>
+        </ChartCard>
+      )}
+
+      {hasTdsData && (
+        <ChartCard title="TDS" onWheel={handleWheel}>
+          <LineChart data={chartData}>
+            {grid}
+            {xAxis}
+            <YAxis stroke="#C9D6CE" fontSize={11} domain={fit(10)} allowDecimals={false} />
+            <Tooltip content={DarkTooltip} isAnimationActive={false} />
+            {line('tds', waterParamFullLabel('tds'), COLORS.tds)}
+          </LineChart>
+        </ChartCard>
+      )}
+
+      {hasSalinityData && (
+        <ChartCard title="Salinity (SG)" onWheel={handleWheel}>
+          <LineChart data={chartData}>
+            {grid}
+            {xAxis}
+            <YAxis
+              stroke="#C9D6CE"
+              fontSize={11}
+              domain={fit(0.002)}
+              tickFormatter={(v: number) => Number(v).toFixed(3)}
+            />
+            <Tooltip content={DarkTooltip} isAnimationActive={false} />
+            {line('salinity', waterParamFullLabel('salinity'), COLORS.salinity)}
+          </LineChart>
+        </ChartCard>
+      )}
+
+      {/* GH and KH share a chart: they are read off the same results table on a
+          physical test kit, and move on the same scale. */}
+      {hasHardnessData && (
+        <ChartCard title="GH & KH" onWheel={handleWheel}>
+          <LineChart data={chartData}>
+            {grid}
+            {xAxis}
+            <YAxis stroke="#C9D6CE" fontSize={11} domain={fit(1)} allowDecimals={false} />
+            <Tooltip content={DarkTooltip} isAnimationActive={false} />
+            <Legend wrapperStyle={{ fontSize: 12 }} itemSorter={null} />
+            {line('gh', waterParamFullLabel('gh'), COLORS.gh)}
+            {line('kh', waterParamFullLabel('kh'), COLORS.kh)}
           </LineChart>
         </ChartCard>
       )}
@@ -263,20 +351,11 @@ export default function Charts() {
       {hasTemperatureData && (
         <ChartCard title="Temperature (°F)" onWheel={handleWheel}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#3F6B4F33" />
-            <XAxis
-              dataKey="index"
-              type="number"
-              domain={[visStart, visEnd]}
-              allowDataOverflow
-              ticks={visIndices}
-              tickFormatter={formatIndexAsDate}
-              stroke="#C9D6CE"
-              fontSize={11}
-            />
+            {grid}
+            {xAxis}
             <YAxis stroke="#C9D6CE" fontSize={11} domain={['dataMin - 2', 'dataMax + 2']} />
             <Tooltip content={DarkTooltip} isAnimationActive={false} />
-            <Line type="monotone" dataKey="temperature" name="Temp °F" stroke={COLORS.temperature} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
+            {line('temperature', waterParamFullLabel('temperature'), COLORS.temperature)}
           </LineChart>
         </ChartCard>
       )}
@@ -284,17 +363,8 @@ export default function Charts() {
       {hasMoodData && (
         <ChartCard title="Tank status over time" onWheel={handleWheel}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#3F6B4F33" />
-            <XAxis
-              dataKey="index"
-              type="number"
-              domain={[visStart, visEnd]}
-              allowDataOverflow
-              ticks={visIndices}
-              tickFormatter={formatIndexAsDate}
-              stroke="#C9D6CE"
-              fontSize={11}
-            />
+            {grid}
+            {xAxis}
             <YAxis
               stroke="#C9D6CE"
               fontSize={11}
@@ -304,34 +374,18 @@ export default function Charts() {
               width={36}
             />
             <Tooltip content={MoodTooltip} isAnimationActive={false} />
-            <Line
-              type="monotone"
-              dataKey="mood"
-              name="Status"
-              stroke={COLORS.ph}
-              strokeWidth={2}
-              dot={{ r: 4 }}
-              connectNulls
-              isAnimationActive={false}
-            />
+            {line('mood', 'Status', COLORS.ph, { dot: 4 })}
           </LineChart>
         </ChartCard>
       )}
 
-      {chartedBooleanFields.length > 0 && (
-        <ChartCard title="Yes / No tracking" onWheel={handleWheel}>
+      {/* Every yes/no field gets its own chart, and a field still only charts once
+          it has at least one Yes (an always-No line says nothing). */}
+      {chartedBooleanFields.map(({ f, color }) => (
+        <ChartCard key={f.id} title={f.label} onWheel={handleWheel}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#3F6B4F33" />
-            <XAxis
-              dataKey="index"
-              type="number"
-              domain={[visStart, visEnd]}
-              allowDataOverflow
-              ticks={visIndices}
-              tickFormatter={formatIndexAsDate}
-              stroke="#C9D6CE"
-              fontSize={11}
-            />
+            {grid}
+            {xAxis}
             <YAxis
               stroke="#C9D6CE"
               fontSize={11}
@@ -341,57 +395,24 @@ export default function Charts() {
               width={36}
             />
             <Tooltip content={BooleanTooltip} isAnimationActive={false} />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
-            {chartedBooleanFields.map((f, i) => (
-              <Line
-                key={f.id}
-                type="stepAfter"
-                dataKey={f.id}
-                name={f.label}
-                stroke={CUSTOM_FIELD_COLORS[i % CUSTOM_FIELD_COLORS.length]}
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                connectNulls
-                isAnimationActive={false}
-              />
-            ))}
+            {line(f.id, f.label, color, { type: 'stepAfter' })}
           </LineChart>
         </ChartCard>
-      )}
+      ))}
 
-      {hasCustomData && (
-        <ChartCard title="Tracked counts" onWheel={handleWheel}>
+      {/* Every tracked count gets its own chart too, so a shrimp census in the
+          dozens isn't flattened by sitting beside a count of two. */}
+      {chartedNumericFields.map(({ f, color }) => (
+        <ChartCard key={f.id} title={f.label} onWheel={handleWheel}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#3F6B4F33" />
-            <XAxis
-              dataKey="index"
-              type="number"
-              domain={[visStart, visEnd]}
-              allowDataOverflow
-              ticks={visIndices}
-              tickFormatter={formatIndexAsDate}
-              stroke="#C9D6CE"
-              fontSize={11}
-            />
+            {grid}
+            {xAxis}
             <YAxis stroke="#C9D6CE" fontSize={11} allowDecimals={false} />
             <Tooltip content={DarkTooltip} isAnimationActive={false} />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
-            {numericFields.map((f, i) => (
-              <Line
-                key={f.id}
-                type="monotone"
-                dataKey={f.id}
-                name={f.label}
-                stroke={CUSTOM_FIELD_COLORS[i % CUSTOM_FIELD_COLORS.length]}
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                connectNulls
-                isAnimationActive={false}
-              />
-            ))}
+            {line(f.id, f.label, color)}
           </LineChart>
         </ChartCard>
-      )}
+      ))}
     </div>
   );
 }

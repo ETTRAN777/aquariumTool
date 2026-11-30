@@ -1,5 +1,6 @@
 import type { RosterItem, WaterParams, Tank, CustomFieldValue } from '../types';
 import { CATEGORY_LABELS } from './constants';
+import { waterParamShortLabel } from './waterParams';
 
 export interface AggregatedTarget {
   min?: number;
@@ -401,20 +402,11 @@ export function hasTankWidthIssue(item: RosterItem, tank: Tank): boolean {
   return tank.widthIn < minWidth;
 }
 
-const WATER_PARAM_LABELS: Record<keyof WaterParams, string> = {
-  temperature: 'Temp °F',
-  ph: 'pH',
-  gh: 'GH',
-  kh: 'KH',
-  tds: 'TDS',
-  ammonia: 'NH₃',
-  nitrite: 'NO₂',
-  nitrate: 'NO₃',
-  salinity: 'Salinity (SG)',
-};
-
+// Compatibility's warnings keep the short wording (formula only); the full wording
+// used by the Log and the charts lives in `waterParams.ts` beside it, so the two
+// can't drift apart.
 export function waterParamLabel(param: keyof WaterParams): string {
-  return WATER_PARAM_LABELS[param];
+  return waterParamShortLabel(param);
 }
 
 // Generates a copy-pasteable research prompt for whatever AI the user
