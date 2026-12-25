@@ -254,6 +254,10 @@ they already know.
   for the selected day.
 - Recurring tasks can have an optional end date, after which the series
   retires itself instead of repeating forever.
+- A recurring task can optionally track its completion history: each
+  occurrence is marked completed or failed on the calendar. The reminders
+  panel's collapsible Completed section lists those results once the series
+  is finished, with a count such as "1 of 5 on time, 2 late, 2 missed".
 - Completing a task on a day that already has a Log entry
   automatically links the two — the log entry shows what maintenance
   happened that day, without creating a redundant record.
@@ -433,7 +437,7 @@ The file must be a single JSON object:
 | customFields | array of CustomFieldDef | yes, can be `[]` | See below |
 | roster | array of RosterItem | yes, can be `[]` | See below |
 | checklist | array of ChecklistTask | yes, can be `[]` | See below |
-| logs | array | yes | For a **new** tank plan generated from scratch: always output as `[]` — log entries are written by the user later, never generated. If instead you're editing or syncing an **existing** tank that already has real log entries (e.g. updating its plan to match a revised build doc), don't invent new entries and don't touch existing ones unless specifically asked to — but if you do add or edit an entry's `mood`, it must be exactly one of `"thriving"`, `"stable"`, `"watching"`, `"concerned"` (lowercase, exact match, nothing else) — any other value gets silently stripped on import rather than shown, so an invalid guess is worse than just leaving the field out. Omitting `mood` entirely is always valid; it's genuinely optional. Same rule for the optional `phase` field — one of `"planning"`, `"hardscaping"`, `"cycling"`, `"stocking"`, `"acclimating"`, `"established"` if set at all, otherwise omit it; don't guess a phase for an entry the user didn't tag themselves. `additions` (array of `{rosterItemId, requiredStatus}`, same shape as a ChecklistTask's `rosterLinks`) is likewise only for entries the user is actually editing, never invented for a from-scratch plan. `highlightedRosterItemIds` (array of `RosterItem.id` strings) is deliberately independent of `additions` — it marks an item as narratively significant to that entry, not that its status changed, and the two don't have to move together. Never infer this from an entry's text; only include it if the user is explicitly flagging which roster items mattered in that entry |
+| logs | array | yes | For a **new** tank plan generated from scratch: always output as `[]` — log entries are written by the user later, never generated. The one exception is a tank that's **already running**, when the user asks for past entries: see LogEntry below. If instead you're editing or syncing an **existing** tank that already has real log entries (e.g. updating its plan to match a revised build doc), don't invent new entries and don't touch existing ones unless specifically asked to — but if you do add or edit an entry's `mood`, it must be exactly one of `"thriving"`, `"stable"`, `"watching"`, `"concerned"` (lowercase, exact match, nothing else) — any other value gets silently stripped on import rather than shown, so an invalid guess is worse than just leaving the field out. Omitting `mood` entirely is always valid; it's genuinely optional. Same rule for the optional `phase` field — one of `"planning"`, `"hardscaping"`, `"cycling"`, `"stocking"`, `"acclimating"`, `"established"` if set at all, otherwise omit it; don't guess a phase for an entry the user didn't tag themselves. `additions` (array of `{rosterItemId, requiredStatus}`, same shape as a ChecklistTask's `rosterLinks`) is likewise only for entries the user is actually editing, never invented for a from-scratch plan. `highlightedRosterItemIds` (array of `RosterItem.id` strings) is deliberately independent of `additions` — it marks an item as narratively significant to that entry, not that its status changed, and the two don't have to move together. Never infer this from an entry's text; only include it if the user is explicitly flagging which roster items mattered in that entry |
 | schedule | array of ScheduleTask | no, can be `[]` or omitted | See below — including when/how to handle a requested schedule with no stated cadence |
 | milestones | array of Milestone | no, can be `[]` or omitted | For a **new** tank plan generated from scratch: always output as `[]` — like `logs`, these are user-authored moments, never generated. See below |
 | rosterGroups | array of string | no | The user's own roster groups, in the order the Roster shows them. Omit for a new generated plan |
@@ -640,7 +644,63 @@ you have specific intervals in mind?"*
 | done | boolean | no | Only meaningful for one-off tasks; omit or `false` for a new plan |
 | trackCompletionHistory | boolean | no | v2.5. Opt-in, per task — turns on a Fail action alongside Complete and a full calendar history of check/X marks instead of just the latest. This is a workflow preference the user sets in the UI itself, not something to infer from the plan's wording — leave it out (default off) when generating a new plan |
 | onMissedCycle | string | no | One of `"moveOn"`, `"staysDue"`. Only read when `trackCompletionHistory` is true. Same reasoning as above — leave it out when generating a new plan |
-| completionHistory | array | no | `{date: string, outcome: "completed" \| "failed"}[]`. Only ever written by the app itself as tasks get resolved — never include this when generating a new plan |
+| completionHistory | array | no | `{date: string, outcome: "completed" \| "failed"}[]`. Only ever written by the app itself as tasks get resolved — never include this when generating a new plan. One entry per date; if a date repeats, the last one is kept. Entries may also carry `nextRegularDate` or `shiftedDays`; leave those unchanged when editing an existing tank |
+| nextRegularDate | string | no | Only ever written by the app, while a missed `"staysDue"` reminder is repeating daily. Never include it in a new plan; leave it unchanged when editing an existing tank |
+
+## LogEntry (past entries for a tank that's already running)
+
+Someone bringing in an established tank may want its past notes and readings
+in the log without typing them in one by one. Only do this when they ask for
+it, and only from what they give you. You can mention once that it's
+possible; an empty log is a perfectly good start.
+
+Before writing any entries, ask for whatever is missing:
+
+- **When each thing happened.** Ask for the date. If they only remember it
+  roughly ("around mid-March"), agree on a date with them and say in the
+  `body` that it's approximate. If they can't place it at all, leave the
+  entry out.
+- **The actual readings**, with units.
+- **What happened**: water changes, additions, losses, problems.
+
+Never fill gaps: no invented or averaged readings, no guessed moods, and no
+regular weekly entries to make the history look complete. A few real entries
+beat a full-looking log. When you're done, tell the user which entries you
+wrote and what you left out.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| id | string | yes | Unique within the tank |
+| date | string | yes | When it happened, never in the future. Use a full timestamp at midday, e.g. `"2026-03-14T12:00:00.000Z"`. A bare `"2026-03-14"` can show as the day before |
+| weekLabel | string | yes | A short label. Number them from the oldest: `"Entry 1"`, `"Entry 2"` |
+| title | string | yes | A short heading, e.g. `"Water change"` |
+| body | string | yes | What the user told you, in plain words. Use `""` if there's nothing to add |
+| params | object | no | Only readings the user gave, as plain numbers. Keys: `temperature` (°F), `ph`, `gh`, `kh`, `tds`, `ammonia`, `nitrite`, `nitrate`, `salinity` (specific gravity, saltwater only). Leave out anything not measured; don't use 0 for "not tested" |
+| customValues | object | no | Values for this tank's custom fields, keyed by `CustomFieldDef.id` |
+| mood, phase, additions, highlightedRosterItemIds | | no | Only if the user states them. Allowed values are in the `logs` row of the Tank table above |
+
+**List entries newest first.** The import keeps the order in the file, and
+the app expects the most recent entry at the top.
+
+```json
+"logs": [
+  {
+    "id": "log-2",
+    "date": "2026-03-14T12:00:00.000Z",
+    "weekLabel": "Entry 2",
+    "title": "Water change",
+    "body": "Changed about 30%. Tested before the change.",
+    "params": { "ph": 7.4, "nitrate": 20 }
+  },
+  {
+    "id": "log-1",
+    "date": "2026-02-28T12:00:00.000Z",
+    "weekLabel": "Entry 1",
+    "title": "Added shrimp",
+    "body": "Added 10 cherry shrimp. Date is approximate."
+  }
+]
+```
 
 ## Milestone
 

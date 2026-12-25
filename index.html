@@ -10,19 +10,20 @@
     <meta name="google-site-verification" content="oRP5PeZqykIts-4IF99rMtJNfnCFkF7PvwWE83aUN58" />
     <meta
       name="description"
-      content="Free aquarium planning that starts the moment a tank is still just an idea — not at the first water test. Freshwater, saltwater, and reef support, with guided stocking questionnaires, build checklists, weekly logs, and auto-charted parameters. No account, ever."
+      content="Free aquarium planner and log for any stage. Answer a few questions, let your own AI fill in the setup, or jump right in. No account; data stays in your browser."
     />
 
     <!-- Open Graph + Twitter Card: same content, different tag namespace —
          some extraction tools check these before/instead of the plain
-         meta description, s o this is redundancy, not duplication for its
+         meta description, so this is redundancy, not duplication for its
          own sake. -->
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Tank Tracker" />
     <meta property="og:title" content="Tank Tracker — Plan & Log" />
     <meta property="og:url" content="https://ettran777.github.io/aquariumTool/" />
     <meta
       property="og:description"
-      content="Free, local-first aquarium planning and tracking, starting from the moment a tank is still just an idea — not from the first water test. Freshwater and saltwater/reef, seven tank templates with guided stocking questionnaires, roster/checklist/log/schedule/charts, JSON import/export with an AI-assisted plan generation reference at /docs.txt. No account required."
+      content="Plan, build and log an aquarium from any stage. Still deciding? A short guided questionnaire suggests what fits. Already have a plan or a running tank? Jump straight in, or let your own AI assistant turn your notes into a ready-to-import setup. Free, no account, and your data stays in your browser."
     />
     <meta property="og:image" content="https://ettran777.github.io/aquariumTool/og-image.png" />
     <meta property="og:image:width" content="1200" />
@@ -31,7 +32,7 @@
     <meta name="twitter:title" content="Tank Tracker — Plan & Log" />
     <meta
       name="twitter:description"
-      content="Free, local-first aquarium planning and tracking, starting from the moment a tank is still just an idea — not from the first water test. Freshwater and saltwater/reef, seven tank templates with guided stocking questionnaires, roster/checklist/log/schedule/charts, JSON import/export with an AI-assisted plan generation reference at /docs.txt."
+      content="Plan, build and log an aquarium from any stage. Still deciding? A short guided questionnaire suggests what fits. Already have a plan or a running tank? Jump straight in, or let your own AI assistant turn your notes into a ready-to-import setup. Free, no account, and your data stays in your browser."
     />
     <meta name="twitter:image" content="https://ettran777.github.io/aquariumTool/og-image.png" />
 
@@ -51,7 +52,7 @@
         "@type": "WebApplication",
         "name": "Tank Tracker",
         "url": "https://ettran777.github.io/aquariumTool/",
-        "description": "A free, local-first planning and tracking tool for freshwater and saltwater/reef aquariums that starts tracking from the moment a tank is still just an idea, not from the first water test. No account — all data stays in the browser by default, with two narrow exceptions: optional user-triggered Google Drive backup, and non-identifying page-view analytics.",
+        "description": "A free, local-first aquarium planner and log that meets a tank at any stage: a vague or specific idea, a build in progress, or an established tank. For anyone still deciding, optional guided questionnaires suggest what fits the tank and build a starting plan; keepers who already know what they want go straight to their own plan or log. To save on data entry, an AI-friendly guide lets the user's own AI assistant turn their notes into a ready-to-import setup, and established tanks can start from today, or have the AI add past log entries from the keeper's own dates and readings. Stocking, setup steps, logs, water parameters, maintenance and costs all live in one place. The keeper decides what to enter and how to run the tank; the app organizes the record, shows the facts without grading them, and offers ready-made prompts for further research. Freshwater and saltwater/reef. No account: data stays in the browser by default, with two narrow exceptions, an optional Google Drive backup that is uploaded and downloaded by hand (useful for moving between devices) and non-identifying page-view analytics.",
         "applicationCategory": "LifestyleApplication",
         "operatingSystem": "Any (web browser)",
         "offers": {
@@ -60,7 +61,15 @@
           "priceCurrency": "USD"
         },
         "featureList": [
-          "Tracks a tank from the moment it's still just an idea — before purchase, before setup — not only after water testing begins",
+          "Start from any stage: just an idea, setting up, or already running",
+          "Optional guided questionnaires for people still deciding what to keep: no species names needed, and experienced keepers skip them entirely",
+          "AI-friendly import guide (/docs.txt): the user's own AI assistant turns their notes into a baseline of stocking, equipment, plan steps and maintenance reminders, ready to import",
+          "No manual catch-up for established tanks: start from what's in the tank today, or ask the AI to add past log entries from your own dates and readings",
+          "One place for stocking, setup steps, logs, water parameters, maintenance and costs, instead of a spreadsheet",
+          "Flexible by design: custom fields per tank, and the user chooses what to track and how often",
+          "Local-first and free, with no account: data stays in the user's browser",
+          "Optional Google Drive backup for multi-device use: upload from one device, download on another, only when the user clicks. One current backup, not automatic sync",
+          "Ready-to-paste research prompts for the user's own AI assistant, with replies reviewed field by field before anything is saved",
           "Seven tank templates (Shrimp/Invert, Livebearers & Fry, Community Fish, Solo Fish/Centerpiece, Planted-Only, Reef Tank, Blank), six with a guided stocking questionnaire",
           "Roster tracking through a sourcing pipeline: idea, wishlist, ordered, arrived, acclimating, established, with Estimate/Actual cost tracking that merges into one Total once everything is ordered",
           "Compatibility page: researched water-parameter target ranges per item, automatically intersected into a tank-wide target, plus automatic predation-risk flagging based on mouth size vs. adult size",
@@ -72,7 +81,6 @@
           "Story Mode: a full-screen, tap-through recap of the tank's build built from real data, closer to Spotify Wrapped than a reading mode",
           "Embeddable widget showing a live tank status card (name, age, phase, next task) on the user's own page via iframe",
           "AI concept image prompts generated from a tank's real roster, for visualizing a build before buying anything",
-          "Optional one-click Google Drive backup/restore, entirely user-triggered in both directions",
           "Export with or without embedded log photos, for smaller AI-friendly backups — existing photos are preserved automatically when re-importing an image-free edit",
           "Freshwater and saltwater/reef support with water-type-aware presets and parameters",
           "JSON import/export for backups and AI-assisted plan generation (see /docs.txt)"
@@ -145,8 +153,8 @@
       checkGoatCounterToggle();
       window.addEventListener('hashchange', checkGoatCounterToggle);
     </script>
-    <script type="module" crossorigin src="/aquariumTool/assets/index-C52amFGc.js"></script>
-    <link rel="stylesheet" crossorigin href="/aquariumTool/assets/index-dKtn90QT.css">
+    <script type="module" crossorigin src="/aquariumTool/assets/index-9gq3dlDE.js"></script>
+    <link rel="stylesheet" crossorigin href="/aquariumTool/assets/index-vz7YKa-a.css">
   </head>
   <body>
     <div id="root"></div>
@@ -154,25 +162,54 @@
       <main style="max-width: 640px; margin: 3rem auto; padding: 0 1.5rem; font-family: sans-serif; line-height: 1.6;">
         <h1>Tank Tracker — Plan &amp; Log</h1>
         <p>
-          A free, local-first planning and tracking tool for freshwater and
-          saltwater/reef aquariums — starting from the moment a tank is
-          still just an idea, not only after the first water test. No
-          account — all data stays in your browser by default, with two
-          narrow, explicit exceptions: an optional one-click Google Drive
-          backup (only ever runs when you click it) and non-identifying
-          page-view analytics (<a href="https://www.goatcounter.com/">GoatCounter</a> —
-          no cookies, no individual tracking, just aggregate counts of
-          which pages get visited). This page requires JavaScript to run;
-          here's a summary of what it does for anyone (or anything)
-          reading without it.
+          A free, local-first aquarium planner and log that meets your tank
+          at any stage: a vague or specific idea, a build in progress, or a
+          tank that's already established. Stocking, setup steps, logs, water
+          parameters, maintenance and costs all live in one place.
+          Freshwater and saltwater/reef.
+        </p>
+        <p>
+          Still deciding what to keep? A guided questionnaire suggests what
+          fits your tank and builds a starting plan. Already know what you
+          want? Skip it and go straight to your own plan or log.
+        </p>
+        <p>
+          Don't want to type it all in? Give your own AI assistant our
+          <a href="./docs.txt">AI-friendly guide</a> and your notes, and it
+          can write a file you import: stocking, equipment, plan steps and
+          maintenance reminders. If your tank is already established, start
+          from what's in it today, or ask the AI to add past log entries
+          from your own dates and readings.
+        </p>
+        <p>
+          You run the tank. What you enter, and how often, is up to you; the
+          app keeps the record organized, shows the facts without grading
+          them, and gives you ready-made prompts for further research.
+        </p>
+        <p>
+          No account. All data stays in your browser by default, with two
+          narrow exceptions: an optional Google Drive backup and
+          non-identifying page-view analytics
+          (<a href="https://www.goatcounter.com/">GoatCounter</a> &mdash; no
+          cookies, no individual tracking, just aggregate counts of which
+          pages get visited). The Drive backup is manual: upload from one
+          device and download on another. It keeps one current copy and never
+          syncs on its own.
+        </p>
+        <p>
+          This page requires JavaScript to run; here's a summary of what it
+          does for anyone (or anything) reading without it.
         </p>
 
         <h2>Getting started</h2>
         <p>
-          A new tank starts from one of seven templates — Shrimp / Invert
+          Pick where you are: just an idea, setting up, or already running.
+          An established tank can skip setup and go straight to logging, and
+          a build in progress can go straight to its checklist. If you're
+          still deciding, start from one of seven templates — Shrimp / Invert
           Colony, Livebearers &amp; Fry, Community Fish, Solo Fish /
           Centerpiece, Planted-Only, Reef Tank (saltwater), or Blank. Six of
-          the seven include a guided questionnaire that asks trait-based
+          the seven include an optional guided questionnaire that asks trait-based
           questions (never requiring the user to already know species
           names) and produces a starter roster scaled to the tank's size.
           Tanks can also be created by importing a JSON backup — see
@@ -201,7 +238,7 @@
           <a href="./docs.txt">/docs.txt</a>.
         </p>
       </main>
-    </noscript>
+    </noscript>
     <!-- Privacy-respecting analytics — no cookies, no individual tracking.
          Only counts page views; see Analytics.tsx for why a plain script
          tag alone isn't enough for a HashRouter SPA. -->
