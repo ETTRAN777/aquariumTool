@@ -12,6 +12,7 @@ import {
 import { useData } from '../lib/DataContext';
 import { MOOD_LABELS, MOOD_ORDER, moodToScore } from '../lib/constants';
 import { waterParamFullLabel } from '../lib/waterParams';
+import { buildParamPrompt, buildParamStats, hasAnyReading } from '../lib/paramPrompt';
 
 const COLORS = {
   ph: '#E8A23D',
@@ -44,8 +45,21 @@ export default function Charts() {
   // fires from a touch gesture, so this never activates on mobile without
   // needing to explicitly disable anything there.
   const [zoomRange, setZoomRange] = useState<[number, number] | null>(null);
+  const [copied, setCopied] = useState<'stats' | 'detailed' | 'failed' | null>(null);
 
   if (!activeTank) return null;
+
+  const tank = activeTank;
+  function copyText(kind: 'stats' | 'detailed') {
+    const show = (result: 'stats' | 'detailed' | 'failed') => {
+      setCopied(result);
+      setTimeout(() => setCopied((cur) => (cur === result ? null : cur)), 2000);
+    };
+    navigator.clipboard
+      .writeText(kind === 'stats' ? buildParamStats(tank) : buildParamPrompt(tank))
+      .then(() => show(kind))
+      .catch(() => show('failed'));
+  }
 
   const logs = [...activeTank.logs].reverse(); // chronological order
   const numericFields = activeTank.customFields.filter((f) => f.type === 'number');
@@ -249,6 +263,24 @@ export default function Charts() {
         <div>
           <h2 className="font-display text-2xl font-semibold">Parameters over time</h2>
           <p className="text-sm text-foam-dim">Tracking the cycle and stability, week by week.</p>
+          {hasAnyReading(tank) && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <button
+                onClick={() => copyText('stats')}
+                className="font-mono text-xs text-foam-dim/70 hover:text-amber transition-colors"
+              >
+                {copied === 'stats' ? '✓ Copied to clipboard' : '📋 Copy parameter stats'}
+              </button>
+              <span className="text-foam-dim/30 text-xs">·</span>
+              <button
+                onClick={() => copyText('detailed')}
+                className="font-mono text-xs text-foam-dim/70 hover:text-amber transition-colors"
+              >
+                {copied === 'detailed' ? '✓ Copied to clipboard' : 'detailed prompt'}
+              </button>
+              {copied === 'failed' && <span className="text-xs text-coral">Couldn't copy</span>}
+            </div>
+          )}
         </div>
         <div className="hidden md:flex items-center gap-2 text-xs text-foam-dim font-mono">
           {isZoomed ? (
