@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { parseResearchResponse, type ParsedField, type ParsedAnswer } from '../lib/researchParse';
 import type { RosterItem } from '../types';
 import { waterParamLabel } from '../lib/targets';
@@ -117,12 +117,17 @@ export default function ResearchAutoFill({
     setAppliedCount(applied);
     setFields(null);
     setPasted('');
+    setOpen(false);
   }
 
   const acceptedCount = fields ? fields.filter((f) => decisions[f.key]?.accept).length : 0;
 
   return (
-    <div>
+    // min-w-0 and max-w-full matter here: this sits as a flex item beside the "Copy
+    // research prompt" button, and a flex item's default min-width is its content's
+    // minimum width. A single long line from the AI therefore stretched this whole
+    // panel (and with it the page) to the length of that line instead of wrapping.
+    <div className="min-w-0 max-w-full">
       <button
         onClick={() => setOpen((o) => !o)}
         className="btn btn-secondary text-xs py-1.5 px-3"
@@ -196,9 +201,9 @@ export default function ResearchAutoFill({
                             </span>
                           )}
                         </p>
-                        <p className="text-[11px] text-foam-dim/70 mt-0.5 font-mono truncate" title={f.raw}>
-                          {f.raw}
-                        </p>
+                        <div className="text-[11px] text-foam-dim/70 mt-0.5 font-mono">
+                          <RawText text={f.raw} />
+                        </div>
                       </div>
                       {!isAmbiguous && !f.notApplicable && (
                         <label className="flex items-center gap-1.5 text-[11px] text-foam-dim shrink-0 pt-0.5">
@@ -217,27 +222,24 @@ export default function ResearchAutoFill({
                         <p className="text-[11px] text-amber">
                           Multiple different values found for this field — pick one:
                         </p>
-                        <label className="flex items-center gap-2 text-xs">
-                          <input
-                            type="radio"
-                            name={`alt-${f.key}`}
-                            checked={decision.accept && decision.chosenAlternateIndex === undefined}
-                            onChange={() => chooseAlternate(f.key, 'primary')}
-                          />
-                          {formatAnswer(f, f.kind)}
-                          <span className="text-foam-dim/60 font-mono text-[10px] truncate">{f.raw}</span>
-                        </label>
+                        <AlternateRow
+                          id={`alt-${f.key}-primary`}
+                          name={`alt-${f.key}`}
+                          checked={decision.accept && decision.chosenAlternateIndex === undefined}
+                          onChange={() => chooseAlternate(f.key, 'primary')}
+                          answer={formatAnswer(f, f.kind)}
+                          raw={f.raw}
+                        />
                         {f.alternates!.map((alt, i) => (
-                          <label key={i} className="flex items-center gap-2 text-xs">
-                            <input
-                              type="radio"
-                              name={`alt-${f.key}`}
-                              checked={decision.accept && decision.chosenAlternateIndex === i}
-                              onChange={() => chooseAlternate(f.key, i)}
-                            />
-                            {formatAnswer(alt, f.kind)}
-                            <span className="text-foam-dim/60 font-mono text-[10px] truncate">{alt.raw}</span>
-                          </label>
+                          <AlternateRow
+                            key={i}
+                            id={`alt-${f.key}-${i}`}
+                            name={`alt-${f.key}`}
+                            checked={decision.accept && decision.chosenAlternateIndex === i}
+                            onChange={() => chooseAlternate(f.key, i)}
+                            answer={formatAnswer(alt, f.kind)}
+                            raw={alt.raw}
+                          />
                         ))}
                         <label className="flex items-center gap-2 text-xs text-foam-dim">
                           <input
@@ -251,7 +253,7 @@ export default function ResearchAutoFill({
                       </div>
                     ) : (
                       !f.notApplicable && (
-                        <p className="text-xs text-foam mt-1">{formatAnswer(f, f.kind)}</p>
+                        <p className="text-xs text-foam mt-1 [overflow-wrap:anywhere]">{formatAnswer(f, f.kind)}</p>
                       )
                     )}
                   </div>
@@ -275,14 +277,89 @@ export default function ResearchAutoFill({
               </div>
             </div>
           )}
-
-          {appliedCount !== null && (
-            <p className="text-xs text-moss-light">
-              ✓ Applied {appliedCount} field{appliedCount === 1 ? '' : 's'} to {item.name}.
-            </p>
-          )}
         </div>
       )}
+
+      {/* Outside the panel on purpose: Apply closes the panel, and this is the
+          confirmation that it worked. */}
+      {appliedCount !== null && (
+        <p className="mt-2 text-xs text-moss-light [overflow-wrap:anywhere]">
+          ✓ Applied {appliedCount} field{appliedCount === 1 ? '' : 's'} to {item.name}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// The raw line is exactly what the AI wrote, shown so the reviewer can check the
+// parser read it right, so cutting it off with an ellipsis and a hover tooltip (which
+// a phone doesn't have) defeats its purpose. A long one is folded to two lines with a
+// way to open it out, and it breaks anywhere so a long link can't push the panel wider
+// than the page. Whether it is actually clamped is measured, not guessed from the
+// length, because how many characters fit in two lines depends on the screen width.
+function RawText({ text }: { text: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clamped, setClamped] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => {
+      if (!expanded) setClamped(el.scrollHeight > el.clientHeight + 1);
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <>
+      <p ref={ref} className={`[overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-2'}`}>
+        {text}
+      </p>
+      {(clamped || expanded) && (
+        <button
+          type="button"
+          onClick={() => setExpanded((e) => !e)}
+          className="mt-0.5 font-sans text-[11px] text-amber hover:underline"
+        >
+          {expanded ? 'Show less' : 'Show full text'}
+        </button>
+      )}
+    </>
+  );
+}
+
+// One choice in a "pick one" list. The radio sits on the first line and the answer and
+// its source wrap beside it, instead of everything sharing one non-wrapping row.
+function AlternateRow({
+  id,
+  name,
+  checked,
+  onChange,
+  answer,
+  raw,
+}: {
+  id: string;
+  name: string;
+  checked: boolean;
+  onChange: () => void;
+  answer: string;
+  raw: string;
+}) {
+  return (
+    <div className="flex items-start gap-2 text-xs">
+      <input type="radio" id={id} name={name} checked={checked} onChange={onChange} className="mt-0.5 shrink-0" />
+      <div className="min-w-0">
+        <label htmlFor={id} className="text-foam [overflow-wrap:anywhere]">
+          {answer}
+        </label>
+        <div className="text-foam-dim/60 font-mono text-[10px]">
+          <RawText text={raw} />
+        </div>
+      </div>
     </div>
   );
 }

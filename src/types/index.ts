@@ -241,6 +241,14 @@ export interface LogEntry {
 export interface ScheduleCompletionEntry {
   date: string; // ISO date
   outcome: 'completed' | 'failed';
+  // Set only when this day was part of a stays-due daily run (see
+  // ScheduleTask.nextRegularDate): the regular date the run was leading up
+  // to at the time. It lets removing the entry put the run back exactly, and
+  // marks a completion here as the missed occurrence done late.
+  nextRegularDate?: string;
+  // Set only on a completion where the person chose to restart the schedule
+  // from that day: how many days everything ahead (and the end date) moved.
+  shiftedDays?: number;
 }
 
 // A maintenance reminder: either recurring (water changes, dosing, feeding —
@@ -270,10 +278,10 @@ export interface ScheduleTask {
   // Only read when trackCompletionHistory is on. What a Fail does to the
   // next occurrence: 'moveOn' (the default) rolls forward one cycle just
   // like Complete would, for a task that genuinely can't be made up after
-  // the fact (a missed daily misting). 'staysDue' leaves dueDate exactly
-  // where it is — the task stays due/overdue — for a task where missing it
-  // is the real problem and it should get made up, not skipped (a water
-  // change). This is a property of the task, not a global rule: the same
+  // the fact (a missed daily misting). 'staysDue' also carries on with the
+  // regular pattern, but asks again every day until it's done or the next
+  // regular occurrence arrives — for a task where missing it is the real
+  // problem and it should get made up, not skipped (a water change). This is a property of the task, not a global rule: the same
   // app can have both kinds of recurring task at once.
   onMissedCycle?: 'moveOn' | 'staysDue';
   // Every resolved occurrence of a tracked task, oldest first. Each entry
@@ -281,6 +289,11 @@ export interface ScheduleTask {
   // the task's current dueDate) can be resolved in any order without
   // disturbing it — see missedCycleCount in lib/schedule.ts.
   completionHistory?: ScheduleCompletionEntry[];
+  // Present only while a missed 'staysDue' task is in its daily run: the next
+  // date of the regular pattern. dueDate walks forward a day at a time until
+  // it gets here, or until a Complete ends the run early. Falls after endDate
+  // when the missed one was the last: that run only ends with a Complete.
+  nextRegularDate?: string;
 }
 
 // The three starting points on the New Tank screen, as stable identifiers that

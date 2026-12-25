@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useData } from '../lib/DataContext';
 import { useConfirmDelete } from '../lib/useConfirmDelete';
 import { todayIso, toIsoDate, parseIsoDate, addDays } from '../lib/date';
@@ -11,13 +11,13 @@ import {
   TONE_CLASSES,
 } from '../lib/schedule';
 import type { ScheduleTask, Tank } from '../types';
+import CompletedReminders from '../components/CompletedReminders';
 import Toast from '../components/Toast';
-import { isBacklogResolution } from '../lib/scheduleHistory';
+import { applyScheduleHistoryEdit, isBacklogResolution, isLastOccurrenceRun, restartChoice } from '../lib/scheduleHistory';
 
 // Identifies the history entry whose pencil panel is open. A tracked entry is
-// addressed by its position in completionHistory (dates can repeat — a
-// stays-due Fail leaves the due date put, so a second Fail lands on the same
-// one); an untracked reminder only ever has its one lastCompletedDate mark.
+// addressed by its position in completionHistory; an untracked reminder only
+// ever has its one lastCompletedDate mark.
 function historyKey(taskId: string, index: number | undefined): string {
   return `${taskId}:${index ?? 'mark'}`;
 }
@@ -90,6 +90,9 @@ interface CalendarOccurrence {
   historyIndex?: number;
 }
 
+const shortDate = (dateStr: string) =>
+  parseIsoDate(dateStr).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+
 function occurrencesInRange(
   schedule: ScheduleTask[],
   rangeStart: string,
@@ -113,15 +116,17 @@ function occurrencesInRange(
     // now navigates to it, rather than a second, separate edit surface.
     const effective = effectiveDueDate(t, anchorDate) ?? t.dueDate;
     const cap = t.endDate && t.endDate < rangeEnd ? t.endDate : rangeEnd;
-    if (!t.done && effective >= rangeStart && effective <= rangeEnd && (!t.endDate || effective <= t.endDate)) {
+    if (!t.done && effective >= rangeStart && effective <= rangeEnd && (!t.endDate || effective <= t.endDate || isLastOccurrenceRun(t))) {
       occurrences.push({ task: t, date: effective, kind: 'actual' });
     }
     if (t.recurrenceDays) {
-      let d = effective;
-      while (!t.done) {
-        d = addDays(d, t.recurrenceDays);
-        if (d > cap) break;
+      // During a stays-due daily run the regular pattern picks up again at
+      // nextRegularDate, not one cycle on from the in-between day that's due.
+      let d =
+        t.nextRegularDate && t.nextRegularDate > effective ? t.nextRegularDate : addDays(effective, t.recurrenceDays);
+      while (!t.done && d <= cap) {
         if (d >= rangeStart) occurrences.push({ task: t, date: d, kind: 'preview' });
+        d = addDays(d, t.recurrenceDays);
       }
       // A tracked task's full completionHistory — every resolved
       // occurrence, not just the most recent — so a backlog that's been
@@ -188,6 +193,8 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
   } = useData();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [historyEdit, setHistoryEdit] = useState<string | null>(null);
+  // The reminder whose Complete is waiting on the keep-or-restart choice.
+  const [choosingId, setChoosingId] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [justLinked, setJustLinked] = useState<string | null>(null);
   const { pendingId: pendingDeleteId, handleClick: handleDeleteClick } = useConfirmDelete();
@@ -196,6 +203,7 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [selectedDate, setSelectedDate] = useState(todayIso());
+  const dayHeading = useRef<HTMLHeadingElement>(null);
 
   const tank = activeTank;
   const { schedule } = tank;
@@ -205,14 +213,19 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
   // directly anymore.
   const anchorDate = scheduleAnchorDate(tank);
 
-  function handleComplete(task: ScheduleTask) {
+  function handleComplete(task: ScheduleTask, restart?: boolean) {
+    if (restart === undefined && restartChoice(task)) {
+      setChoosingId(task.id);
+      return;
+    }
+    setChoosingId(null);
     const today = todayIso();
     // Mirrors completeScheduleTask: a backlog completion doesn't link, so
     // the "linked" note below mustn't claim a link that wasn't made.
     const willLink =
       tank.logs.some((l) => toIsoDate(new Date(l.date)) === today) &&
       !isBacklogResolution(task, task.dueDate, today);
-    completeScheduleTask(task.id);
+    completeScheduleTask(task.id, { restart });
     if (willLink) {
       setJustLinked(task.id);
       setTimeout(() => setJustLinked((cur) => (cur === task.id ? null : cur)), 3500);
@@ -222,6 +235,7 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
   // No justLinked handling here — failing a task didn't actually happen,
   // so there's nothing to attach to today's log.
   function handleFail(task: ScheduleTask) {
+    setChoosingId(null);
     failScheduleTask(task.id);
   }
 
@@ -248,7 +262,6 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
   }
 
   const active = schedule.filter((t) => !t.done);
-  const finished = schedule.filter((t) => t.done);
 
   // Every active task's corrected date, computed once here and reused by
   // the overdue banner, the calendar, and the aside below — never each
@@ -297,6 +310,12 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
     setShowAdd(false);
     setEditingId(null);
     setHistoryEdit(null);
+    setChoosingId(null);
+    // On a phone the reminders panel sits below the day it changes, so without
+    // this a tap there looks like it did nothing.
+    requestAnimationFrame(() => {
+      if (dayHeading.current && dayHeading.current.getBoundingClientRect().top < 0) dayHeading.current.scrollIntoView();
+    });
   }
 
   const selectedOccurrences = (occurrencesByDate.get(selectedDate) ?? []).sort((a, b) =>
@@ -386,6 +405,7 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                   setShowAdd(false);
                   setEditingId(null);
                   setHistoryEdit(null);
+                  setChoosingId(null);
                 }}
                 className={`relative min-h-16 sm:min-h-20 rounded-md border p-1.5 text-left transition-colors flex flex-col gap-1 ${
                   isSelected
@@ -484,7 +504,9 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
       {/* Selected day agenda */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-display text-lg font-semibold">{selectedLabel}</h3>
+          <h3 ref={dayHeading} className="font-display text-lg font-semibold scroll-mt-4">
+            {selectedLabel}
+          </h3>
           {!showAdd && (
             <button
               onClick={() => {
@@ -527,13 +549,9 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
             if (occ.kind === 'completed' || occ.kind === 'failed') {
               const isFail = occ.kind === 'failed';
               const next = effectiveDueDate(task, anchorDate);
-              // A 'staysDue' task's fail doesn't roll next forward at
-              // all — next is just its own still-current, still-overdue
-              // dueDate, so "Next due" would read as nonsense here ("next
-              // due 3d overdue" right next to the X that just caused it).
-              // staysDue is only possible when the occurrence itself is
-              // a fail, so this only ever hides the caption on that case.
-              const staysDueFail = isFail && task.onMissedCycle === 'staysDue';
+              // Still behind: the next one to answer is already in the past,
+              // so it gets a link there instead of "next due 3d overdue".
+              const behind = !!task.trackCompletionHistory && !!next && daysUntil(next) < 0;
               const editKey = historyKey(task.id, occ.historyIndex);
               const editingThis = historyEdit === editKey;
               return (
@@ -581,16 +599,21 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                     <p className="text-[11px] text-foam-dim/50 mt-1.5">
                       That was the last one — this series is finished.
                     </p>
-                  ) : staysDueFail ? (
-                    <p className="text-[11px] text-coral/80 mt-1.5">
-                      Still due — marking it failed doesn't move this one on.
-                    </p>
+                  ) : behind ? (
+                    <button
+                      type="button"
+                      onClick={() => jumpTo(next)}
+                      className="text-[11px] text-amber hover:underline mt-1.5"
+                    >
+                      Next to answer: {shortDate(next)} →
+                    </button>
                   ) : (
                     next && (
                       <p className="text-[11px] text-foam-dim/50 mt-1.5">
                         Next due{' '}
                         {(() => {
                           const due = formatDue(next);
+                          if (due.tone === 'today') return 'today';
                           return due.tone === 'later'
                             ? parseIsoDate(next).toLocaleDateString()
                             : due.label.toLowerCase();
@@ -613,6 +636,9 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                         onGoToNewest={() => {
                           const h = task.completionHistory ?? [];
                           jumpTo(h[h.length - 1].date);
+                          // Open it too: it can be on this same day, where the
+                          // jump alone would look like nothing happened.
+                          setHistoryEdit(historyKey(task.id, h.length - 1));
                         }}
                       />
                     ) : (
@@ -684,15 +710,14 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
             const deleting = pendingDeleteId === task.id;
             const tracked = !!task.trackCompletionHistory && !!task.recurrenceDays;
             const missed = tracked ? missedCycleCount(task) : 0;
-            // A stays-due Fail leaves the due date where it was, so its history
-            // entry lands on this very occurrence's date and the calendar
-            // (rightly) doesn't draw a second mark for it. That also left it
-            // with no pencil anywhere, so a mis-clicked Fail on a stays-due
-            // reminder could never be taken back — this surfaces it here.
+            // The newest entry can share this occurrence's date (a due date
+            // edited back by hand). The calendar doesn't draw a second
+            // mark for it, so its pencil is surfaced here instead.
             const newestIdx = (task.completionHistory?.length ?? 0) - 1;
             const hiddenNewest =
               tracked && newestIdx >= 0 && task.completionHistory![newestIdx].date === occ.date ? newestIdx : undefined;
             const hiddenKey = hiddenNewest !== undefined ? historyKey(task.id, hiddenNewest) : null;
+            const choice = choosingId === task.id ? restartChoice(task) : null;
             const hiddenOpen = hiddenKey !== null && historyEdit === hiddenKey;
 
             return (
@@ -731,15 +756,17 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                       )}
                       {missed > 1 && (
                         <span
-                          title="Each Complete or Fail only resolves one cycle — click resolves the oldest first."
+                          title="Each Complete or Fail only answers one — click answers the oldest first."
                           className="pill text-[11px] py-0.5 px-2 bg-amber/15 text-amber"
                         >
-                          ⚠ {missed} missed cycles
+                          ⚠ {missed} {task.onMissedCycle === 'staysDue' ? 'to answer' : 'missed cycles'}
                         </span>
                       )}
                       {task.endDate && (
                         <span className="pill text-[11px] py-0.5 px-2 bg-moss/15 text-foam-dim">
-                          ⏱ ends {parseIsoDate(task.endDate).toLocaleDateString()}
+                          {isLastOccurrenceRun(task)
+                            ? "⏱ last one, open until it's done"
+                            : `⏱ ends ${parseIsoDate(task.endDate).toLocaleDateString()}`}
                         </span>
                       )}
                       {/* justLinked's note used to be here, but this card is
@@ -747,9 +774,8 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                           completion has happened — see the 'completed'
                           branch above, where the note is actually reachable
                           for a recurring task. A completed one-off has no
-                          equivalent occurrence card at all (see `finished`
-                          below), so it still can't show this note anywhere;
-                          flagged, not fixed here — out of this bug's scope. */}
+                          occurrence card at all, so its note shows in the
+                          aside's Completed section instead. */}
                     </div>
                     {task.detail && (
                       <p className="text-xs text-foam-dim mt-1.5 leading-relaxed">{task.detail}</p>
@@ -789,6 +815,36 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
                     </button>
                   </div>
                 </div>
+                {choice && (
+                  <div className="mt-3 pt-3 border-t border-moss/15 space-y-2">
+                    <p className="text-sm text-foam">Made up late. When should the next one be?</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleComplete(task, false)}
+                        className="btn btn-secondary text-xs py-1.5 px-3"
+                      >
+                        Keep the schedule (next: {shortDate(choice.keepNext)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleComplete(task, true)}
+                        className="btn btn-ghost text-xs py-1.5 px-3"
+                      >
+                        Restart from {occ.date === todayIso() ? 'today' : shortDate(occ.date)} (next:{' '}
+                        {shortDate(choice.restartNext)}
+                        {choice.restartEnd ? `, series now ends ${shortDate(choice.restartEnd)}` : ''})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChoosingId(null)}
+                        className="btn btn-ghost text-xs py-1.5 px-3"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {hiddenOpen && hiddenNewest !== undefined && hiddenKey !== null && (
                   <HistoryEditPanel
                     task={task}
@@ -860,49 +916,16 @@ function ScheduleView({ activeTank }: { activeTank: Tank }) {
             ))}
           </div>
         )}
+
+        <CompletedReminders
+          schedule={schedule}
+          linkedId={justLinked}
+          pendingDeleteId={pendingDeleteId}
+          onJump={jumpTo}
+          onDelete={(id) => handleDeleteClick(id, () => deleteScheduleTask(id))}
+        />
       </aside>
       </div>{/* close grid */}
-
-      {finished.length > 0 && (
-        <div className="pt-4 border-t border-moss/15">
-          <p className="field-label mb-2">Completed</p>
-          <ul className="space-y-1.5">
-            {finished.map((task) => (
-              <li
-                key={task.id}
-                className="flex items-center justify-between text-xs text-foam-dim/70 px-1"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="line-through truncate">{task.label}</span>
-                  {task.recurrenceDays && (
-                    <span className="shrink-0 text-foam-dim/50">
-                      series finished
-                      {task.completionHistory && task.completionHistory.length > 0
-                        ? ` · ${task.completionHistory.length} logged`
-                        : ''}
-                    </span>
-                  )}
-                  {justLinked === task.id && (
-                    <span className="text-moss-light shrink-0">🔗 linked to today's log</span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {task.lastCompletedDate && (
-                    <span>{parseIsoDate(task.lastCompletedDate).toLocaleDateString()}</span>
-                  )}
-                  <button
-                    onClick={() => handleDeleteClick(task.id, () => deleteScheduleTask(task.id))}
-                    className="btn-icon danger"
-                    aria-label="Delete"
-                  >
-                    {pendingDeleteId === task.id ? 'Confirm?' : '✕'}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </div>
   );
 }
@@ -937,8 +960,12 @@ function HistoryEditPanel({
   const isNewest = index === history.length - 1;
   const when = parseIsoDate(entry.date).toLocaleDateString();
 
-  const effects = [`puts the reminder back to being due on ${when}`];
-  if (task.done) effects.push('reopens the series');
+  const without = isNewest ? applyScheduleHistoryEdit(task, [], { kind: 'remove-latest' }, todayIso())?.task : undefined;
+  // Not when an earlier day of the same daily run is already completed.
+  const reopens = !!without && !without.done && without.dueDate === entry.date;
+  const effects = [reopens ? `puts the reminder back to being due on ${when}` : 'takes this result out of the history'];
+  if (task.done && without && !without.done) effects.push('reopens the series');
+  if (entry.shiftedDays) effects.push('undoes the restarted schedule');
   if (logLinked && entry.outcome === 'completed') effects.push("unlinks it from that day's log");
   const removeNote = `Removing this entry ${effects.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`;
 
@@ -966,7 +993,7 @@ function HistoryEditPanel({
         </div>
         {isNewest && task.onMissedCycle === 'staysDue' && (
           <p className="text-[11px] text-foam-dim/60 mt-1.5">
-            This reminder stays due when missed, so changing its newest result also moves its due date to match.
+            This reminder asks again daily after a miss, so changing its newest result also moves its due date to match.
           </p>
         )}
       </div>
@@ -1061,15 +1088,25 @@ function TaskForm({
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!label.trim() || !dueDate) return;
-    if (recurrenceDays && endDate && endDate < dueDate) {
+    // A missed last occurrence is legitimately due past the end date.
+    const inLastRun = !!initial && isLastOccurrenceRun(initial) && dueDate === initial.dueDate && endDate === initial.endDate;
+    if (recurrenceDays && endDate && endDate < dueDate && !(inLastRun && trackCompletionHistory && onMissedCycle === 'staysDue')) {
       setToastMessage("End date can't be before the next due date.");
       return;
     }
+    // A daily run in progress carries on only if nothing it depends on changed.
+    // Leaving "stay due" partway through goes back to the regular date, so the
+    // in-between day doesn't become the new pattern.
+    const regular = initial?.nextRegularDate;
+    const dateAndPatternKept = dueDate === initial?.dueDate && recurrenceDays === initial?.recurrenceDays;
+    const stillStaysDue = trackCompletionHistory && onMissedCycle === 'staysDue';
+    const leavesRun = !!regular && dateAndPatternKept && !stillStaysDue && !(endDate && regular > endDate);
     onSave({
       id: initial?.id ?? crypto.randomUUID(),
       label: label.trim(),
       detail: detail.trim() || undefined,
-      dueDate,
+      dueDate: leavesRun ? regular : dueDate,
+      nextRegularDate: dateAndPatternKept && stillStaysDue ? regular : undefined,
       recurrenceDays,
       // endDate only means anything for a recurring series — drop it if
       // the task isn't (or is no longer) recurring, so switching a task
@@ -1153,7 +1190,7 @@ function TaskForm({
             type="date"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
-            min={dueDate}
+            min={initial && isLastOccurrenceRun(initial) ? undefined : dueDate}
             className="field sm:w-56"
           />
           <p className="text-[11px] text-foam-dim/60 mt-1">
@@ -1186,11 +1223,12 @@ function TaskForm({
                 className="field sm:w-72"
               >
                 <option value="moveOn">Move on — it can't be made up (e.g. daily misting)</option>
-                <option value="staysDue">Stay due — keep it due until it's actually done (e.g. water change)</option>
+                <option value="staysDue">Stay due — remind me every day until I do it (e.g. water change)</option>
               </select>
               <p className="text-[11px] text-foam-dim/60 mt-1">
-                Only changes what Fail does. "Move on" rolls to the next cycle like Complete
-                would; "Stay due" leaves the due date exactly where it is.
+                Only changes what Fail does. Either way the regular schedule carries on. "Stay due"
+                also asks again each day until you complete it or the next regular one arrives. If the
+                last one is missed, it keeps asking past the end date until it's done.
               </p>
             </div>
           )}

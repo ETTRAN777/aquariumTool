@@ -76,7 +76,10 @@ export const TONE_CLASSES: Record<string, string> = {
 export function effectiveDueDate(task: ScheduleTask, anchorDate: string | undefined): string | null {
   if (!anchorDate || task.dueDate >= anchorDate) return task.dueDate;
   if (!task.recurrenceDays) return null;
-  let d = task.dueDate;
+  // In a stays-due daily run, dueDate is an in-between day; the pattern to
+  // walk is the regular one.
+  let d = task.nextRegularDate ?? task.dueDate;
+  if (task.endDate && d > task.endDate) return null;
   while (d < anchorDate) {
     d = addDays(d, task.recurrenceDays);
     if (task.endDate && d > task.endDate) return null;
@@ -97,8 +100,9 @@ export function scheduleAnchorDate(tank: Tank): string | undefined {
   return builtMilestone(tank)?.date ?? tank.startDate;
 }
 
-// How many cycles of a tracked recurring task are currently sitting
-// between its own dueDate and today — purely informational (a "3 missed"
+// How many occurrences of a tracked recurring task are currently sitting
+// between its own dueDate and today, counting the days of a stays-due daily
+// run one by one — purely informational (a "3 missed"
 // badge), never used to decide how many to resolve at once. A tracked
 // task always resolves exactly one cycle per Complete/Fail click, oldest
 // first — see resolveScheduleTask in DataContext — so this is just what
@@ -107,9 +111,18 @@ export function missedCycleCount(task: ScheduleTask, today: string = todayIso())
   if (!task.recurrenceDays || !task.trackCompletionHistory) return 0;
   let count = 0;
   let d = task.dueDate;
-  while (d < today) {
+  let regular = task.nextRegularDate;
+  // A missed last occurrence stays open daily past the end date.
+  const lastRun = !!regular && !!task.endDate && regular > task.endDate;
+  if (lastRun) return Math.max(0, -daysUntil(d) + daysUntil(today));
+  while (d < today && !(task.endDate && d > task.endDate)) {
     count++;
-    d = addDays(d, task.recurrenceDays);
+    if (regular && addDays(d, 1) < regular) {
+      d = addDays(d, 1);
+    } else {
+      d = regular ?? addDays(d, task.recurrenceDays);
+      regular = undefined;
+    }
   }
   return count;
 }

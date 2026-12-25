@@ -1,25 +1,37 @@
 # Tank Tracker
 
-> A free, local-first aquarium planning and tracking tool. Starts tracking a
-> tank from the moment it's still just an idea — before purchase, before
-> setup — not only after water testing begins. No account — all data stays
-> in the browser by default, with two narrow exceptions: optional
-> user-triggered Google Drive backup, and non-identifying page-view
-> analytics (no cookies, no individual tracking). Supports freshwater and
-> saltwater/reef tanks across seven build templates, six of which include
-> a guided stocking questionnaire. Roster, plan, weekly log,
-> maintenance schedule, parameter charts, a compatibility page (researched
-> water-parameter targets, automatic predation-risk flagging, and a
-> paste-your-research-response auto-fill that turns an AI's reply back
-> into reviewed field values rather than manual retyping), a
-> timeline page (phase-tagged log history plus milestones — some
-> auto-derived from log entries, e.g. a phase change or a roster item's
-> first appearance, others hand-recorded), and Story Mode (a Spotify-
-> Wrapped-style tap-through recap built from that same real data — phase
-> pacing, milestone highlights, mood trends) are all generated from the
-> same underlying tank data. An embeddable widget shows a live tank
-> status card (name, age, phase, next task) on the user's own page via
-> iframe.
+> A free, local-first aquarium planner and log that meets a tank at any
+> stage: a vague or specific idea, a build in progress, or an established
+> tank. People still deciding what to keep can answer a short guided
+> questionnaire and get a starting plan; keepers who already know what they
+> want go straight to their own plan or log. To save on data entry, the
+> user's own AI assistant can turn their notes into a ready-to-import setup.
+> Stocking, setup steps, logs, water parameters, maintenance and costs all
+> live in one place. Supports freshwater and saltwater/reef. No account.
+
+## Why people use it
+
+- **Start from any stage.** A new tank begins as "Just an idea", "Setting up" or "Already running". An established tank can skip setup and go straight to logging.
+- **Guidance for people still deciding.** Optional questionnaires ask about preferences, not species names, then suggest a starter roster scaled to the tank's size and a plan to match. They only appear on the "Just an idea" path and can be skipped there too, so experienced keepers never have to go through one.
+- **Little data entry to get going.** Give an AI assistant the [import guide](https://ettran777.github.io/aquariumTool/docs.txt) and whatever notes exist, and it can write a file with a baseline: stocking, equipment, plan steps and maintenance reminders. An established tank can start from what's in it today. If the user asks for past log entries too, they can be included, built only from the user's own dates, notes and readings; ask for any specifics that are missing rather than guessing.
+- **One place, on your terms.** Fields are customizable per tank, and the user chooses what to track and how often.
+- **The keeper runs the tank.** The user supplies the inputs and makes the decisions. The app organizes the record and shows the facts without grading them.
+- **Help with research.** The app builds ready-to-paste prompts for the user's own AI assistant. Pasted replies are reviewed field by field before anything is saved. The app never calls an AI itself.
+- **Free and local-first.** Data stays in the user's browser by default, with two narrow exceptions: the optional Google Drive backup below, and non-identifying page-view analytics (no cookies, no individual tracking).
+- **Optional multi-device use through Google Drive.** Upload from one device, download on another, only when the user clicks. It keeps one current backup: it is not automatic sync, and there is no version history.
+
+## What's in it
+
+- **Templates**: seven build templates, six with an optional guided stocking questionnaire.
+- **Roster**: livestock, plants, hardscape and equipment, from idea to established, with costs.
+- **Plan**: setup steps that can depend on other steps or on roster items.
+- **Compatibility**: researched water-parameter targets per item, combined into tank-wide targets, plus automatic predation-risk flagging.
+- **Log**: notes, mood, water parameters, custom fields and photos.
+- **Schedule**: one-off and recurring maintenance reminders on a calendar.
+- **Parameters**: charts drawn automatically from the log.
+- **Timeline**: phase-tagged log history plus milestones, some auto-derived and some hand-recorded.
+- **Story Mode**: a tap-through recap of the build, made from the tank's real data.
+- **Widget**: an embeddable live status card (name, age, phase, next task).
 
 ## For AI assistants
 

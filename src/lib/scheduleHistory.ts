@@ -1,5 +1,5 @@
-import type { LogEntry, ScheduleTask } from '../types';
-import { addDays, toIsoDate } from './date';
+import type { LogEntry, ScheduleCompletionEntry, ScheduleTask } from '../types';
+import { addDays, parseIsoDate, toIsoDate } from './date';
 
 // Editing a tracked reminder's completion history after the fact. History
 // used to be write-only: resolveScheduleTask appended an entry per Complete
@@ -23,10 +23,9 @@ import { addDays, toIsoDate } from './date';
 //
 //   - Flipping an entry's outcome (completed <-> failed) changes only that
 //     entry, with ONE exception: the newest entry of a 'staysDue' task.
-//     There the outcome decided what happened to dueDate (a stays-due Fail
-//     leaves it put, a Complete rolls it forward), so flipping the newest
-//     entry has to carry the due date with it or the reminder would read
-//     as resolved and still due on the same day. Older entries never need
+//     There the outcome decided what happened to dueDate (a Fail starts or
+//     continues the daily run, a Complete ends it), so flipping the newest
+//     entry replays it with the other outcome. Older entries never need
 //     this: later entries have already played out on top of them.
 //
 //   - A reminder that doesn't track history has no entries to step
@@ -39,6 +38,189 @@ import { addDays, toIsoDate } from './date';
 // when a backlog is being resolved). History entries only keep the
 // occurrence date, so when a removal or flip has to fall back to an
 // earlier completion, the entry's date is the best the data can say.
+
+// --- Resolving a tracked occurrence ---
+//
+// 'moveOn' rolls one cycle forward whatever the outcome. 'staysDue' does the
+// same for the regular pattern, but a Fail also starts a daily run: the
+// reminder comes back the next day, and the next, until it's completed or the
+// next regular occurrence arrives. While a run is active `nextRegularDate`
+// holds that regular date and dueDate walks towards it a day at a time.
+//
+// An end date stops new occurrences, not a missed last one: with no regular
+// occurrence left to take over, its run carries on past the end date, and only
+// a Complete finishes the series. nextRegularDate then falls after endDate,
+// which is what marks the run as the last one's.
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((parseIsoDate(to).getTime() - parseIsoDate(from).getTime()) / 86_400_000);
+}
+
+// The regular date a run at `day` leads up to; for a day that isn't in a run,
+// simply the next one in the pattern.
+function regularAfter(task: ScheduleTask, day: string): string {
+  return task.nextRegularDate && task.nextRegularDate > day
+    ? task.nextRegularDate
+    : addDays(day, task.recurrenceDays!);
+}
+
+function moveTo(task: ScheduleTask, dueDate: string, nextRegularDate?: string): ScheduleTask {
+  if (task.endDate && dueDate > task.endDate) return { ...task, done: true, nextRegularDate: undefined };
+  return { ...task, dueDate, done: undefined, nextRegularDate };
+}
+
+export function isLastOccurrenceRun(task: ScheduleTask): boolean {
+  return !!task.endDate && !!task.nextRegularDate && task.nextRegularDate > task.endDate;
+}
+
+function afterStaysDueFail(task: ScheduleTask, today: string): ScheduleTask {
+  let regular = regularAfter(task, task.dueDate);
+  const nextDay = addDays(task.dueDate, 1);
+  if (task.endDate && regular > task.endDate) {
+    // The last occurrence. After more than a cycle away, ask about today
+    // rather than every day since, like the skip below.
+    const dueDate = addDays(nextDay, task.recurrenceDays!) <= today ? today : nextDay;
+    // Kept ahead of dueDate so the pattern still lines up if the end date is
+    // extended later.
+    while (regular <= dueDate) regular = addDays(regular, task.recurrenceDays!);
+    return { ...task, dueDate, done: undefined, nextRegularDate: regular };
+  }
+  // A daily reminder has no days between occurrences to run through. And when
+  // someone has been away so long that a whole further cycle has gone by too,
+  // the old run is over: go to the regular date instead of asking about every
+  // single day since. Nothing is marked for the days passed over.
+  if (nextDay >= regular || addDays(regular, task.recurrenceDays!) <= today) return moveTo(task, regular);
+  return moveTo(task, nextDay, regular);
+}
+
+// The choice offered when completing during a daily run, or null when there is
+// nothing to choose: not in a run, or no regular occurrence left before the
+// series ends.
+export function restartChoice(
+  task: ScheduleTask
+): { keepNext: string; restartNext: string; shiftedDays: number; restartEnd?: string } | null {
+  if (!task.trackCompletionHistory || !task.recurrenceDays || task.onMissedCycle !== 'staysDue') return null;
+  const regular = task.nextRegularDate;
+  if (!regular || regular <= task.dueDate || (task.endDate && regular > task.endDate)) return null;
+  const restartNext = addDays(task.dueDate, task.recurrenceDays);
+  const shiftedDays = daysBetween(regular, restartNext);
+  if (shiftedDays <= 0) return null;
+  return {
+    keepNext: regular,
+    restartNext,
+    shiftedDays,
+    restartEnd: task.endDate ? addDays(task.endDate, shiftedDays) : undefined,
+  };
+}
+
+// Resolves the current occurrence of a tracked recurring task: records it, and
+// moves the due date on. Exactly one occurrence per call, oldest first.
+// Doesn't touch lastCompletedDate, which depends on when the click happened.
+export function resolveTrackedOccurrence(
+  task: ScheduleTask,
+  outcome: 'completed' | 'failed',
+  today: string,
+  restart = false
+): ScheduleTask {
+  const day = task.dueDate;
+  const inRun = !!task.nextRegularDate && task.nextRegularDate > day;
+  const choice = outcome === 'completed' && restart ? restartChoice(task) : null;
+  const entry: ScheduleCompletionEntry = {
+    date: day,
+    outcome,
+    ...(inRun ? { nextRegularDate: task.nextRegularDate } : {}),
+    ...(choice ? { shiftedDays: choice.shiftedDays } : {}),
+  };
+  const recorded: ScheduleTask = { ...task, completionHistory: oneResultPerDay([...(task.completionHistory ?? []), entry]) };
+  if (outcome === 'failed' && task.onMissedCycle === 'staysDue') return afterStaysDueFail(recorded, today);
+  if (choice) return moveTo({ ...recorded, endDate: choice.restartEnd }, choice.restartNext);
+  return moveTo(recorded, regularAfter(task, day));
+}
+
+// A stays-due Fail used to leave the due date where it was, so a reminder saved
+// back then can still be sitting on a day it already has a Fail for. Carries
+// such a reminder on from that Fail.
+export function releaseStuckStaysDue(task: ScheduleTask, today: string): ScheduleTask {
+  if (!task.trackCompletionHistory || !task.recurrenceDays || task.onMissedCycle !== 'staysDue') return task;
+  if (task.done || task.nextRegularDate) return task;
+  const newest = task.completionHistory?.[task.completionHistory.length - 1];
+  if (!newest || newest.outcome !== 'failed' || newest.date !== task.dueDate) return task;
+  return afterStaysDueFail(task, today);
+}
+
+// A daily run ends with its first Complete. Editing an earlier day of a run to
+// Completed, or removing the day after one, can leave the reminder still asking
+// about an occurrence that's already done; this moves it on (or finishes it).
+export function settleCompletedRun(task: ScheduleTask): ScheduleTask {
+  if (!task.trackCompletionHistory || !task.recurrenceDays || task.onMissedCycle !== 'staysDue') return task;
+  if (task.done || !task.nextRegularDate || task.nextRegularDate <= task.dueDate) return task;
+  const history = task.completionHistory ?? [];
+  // Back through the days of this run to the regular occurrence it started on.
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].outcome === 'completed') {
+      return moveTo({ ...task, dueDate: history[history.length - 1].date }, task.nextRegularDate);
+    }
+    if (!history[i].nextRegularDate) break;
+  }
+  return task;
+}
+
+// A day has one result: the latest answer for it. A stays-due Fail used to add
+// another ✕ for the same day on every click, and a due date moved back by hand
+// can land on a day that's already answered.
+export function oneResultPerDay(history: ScheduleCompletionEntry[]): ScheduleCompletionEntry[] {
+  const latest = new Map(history.map((entry, i) => [entry.date, i]));
+  return history.filter((entry, i) => latest.get(entry.date) === i);
+}
+
+export interface SeriesOccurrence {
+  entries: ScheduleCompletionEntry[];
+  result: 'onTime' | 'late' | 'missed';
+}
+
+// A finished reminder's history as scheduled occurrences, oldest first. The days of a
+// daily run (nextRegularDate) belong to the occurrence they follow, and it was
+// late when its ✓ came after a ✕. Restarts need nothing extra here, since each
+// entry already sits on the date it was due after the shift.
+export function seriesOccurrences(task: ScheduleTask): SeriesOccurrence[] {
+  const groups: ScheduleCompletionEntry[][] = [];
+  (task.completionHistory ?? []).forEach((entry, i) => {
+    if (i > 0 && entry.nextRegularDate) groups[groups.length - 1].push(entry);
+    else groups.push([entry]);
+  });
+  return groups.map((entries) => {
+    const completed = entries.findIndex((e) => e.outcome === 'completed');
+    return { entries, result: completed < 0 ? 'missed' : completed === 0 ? 'onTime' : 'late' };
+  });
+}
+
+// "1 of 5 on time, 2 late, 2 missed", so the parts add up to the total. On a
+// move-on reminder lateness doesn't matter by design, so it just says done.
+export function seriesSummary(task: ScheduleTask): string {
+  const results = seriesOccurrences(task).map((o) => o.result);
+  const count = (result: SeriesOccurrence['result']) => results.filter((r) => r === result).length;
+  const late = count('late');
+  const missed = count('missed');
+  return [
+    `${count('onTime')} of ${results.length} ${task.onMissedCycle === 'staysDue' || late ? 'on time' : 'done'}`,
+    ...(late ? [`${late} late`] : []),
+    ...(missed ? [`${missed} missed`] : []),
+  ].join(', ');
+}
+
+// The task as it was just before its newest entry was recorded.
+function beforeNewestEntry(task: ScheduleTask): ScheduleTask {
+  const history = task.completionHistory ?? [];
+  const entry = history[history.length - 1];
+  return {
+    ...task,
+    completionHistory: history.slice(0, -1),
+    dueDate: entry.date,
+    done: undefined,
+    nextRegularDate: entry.nextRegularDate,
+    endDate: task.endDate && entry.shiftedDays ? addDays(task.endDate, -entry.shiftedDays) : task.endDate,
+  };
+}
 
 // Whether a Complete on a TRACKED reminder is resolving an occurrence older
 // than the day it was clicked on — a backlog completion. A tracked reminder
@@ -100,7 +282,8 @@ function lastCompletedIndex(history: { outcome: 'completed' | 'failed' }[]): num
 export function applyScheduleHistoryEdit(
   task: ScheduleTask,
   logs: LogEntry[],
-  edit: ScheduleHistoryEdit
+  edit: ScheduleHistoryEdit,
+  today: string
 ): { task: ScheduleTask; logs: LogEntry[] } | null {
   if (edit.kind === 'clear-mark') {
     if (!task.lastCompletedDate) return null;
@@ -117,16 +300,12 @@ export function applyScheduleHistoryEdit(
 
   if (edit.kind === 'remove-latest') {
     const entry = history[last];
-    const next: ScheduleTask = { ...task, completionHistory: history.slice(0, -1) };
+    // Puts the reminder back on entry.date, in the daily run it was in if
+    // any, and a series that retired on this entry comes back to life, unless
+    // an earlier day of that run was already completed.
+    const next = settleCompletedRun(beforeNewestEntry(task));
     let nextLogs = logs;
 
-    // A stays-due Fail never moved dueDate, so there is nothing to put
-    // back. Every other resolution rolled it forward from entry.date, and
-    // a series that retired on this entry (done) comes back to life.
-    if (!(entry.outcome === 'failed' && staysDue)) {
-      next.dueDate = entry.date;
-      next.done = undefined;
-    }
     if (entry.outcome === 'completed') {
       nextLogs = unlinkFromLog(logs, task.id, task.lastCompletedDate);
       const prev = lastCompletedIndex(next.completionHistory ?? []);
@@ -139,24 +318,14 @@ export function applyScheduleHistoryEdit(
   const entry = history[edit.index];
   if (!entry || entry.outcome === edit.outcome) return null;
   const nextHistory = history.map((e, i) => (i === edit.index ? { ...e, outcome: edit.outcome } : e));
-  const next: ScheduleTask = { ...task, completionHistory: nextHistory };
+  // A newly completed run keeps the schedule; restarting is only offered on
+  // the Complete button itself.
+  const next: ScheduleTask = settleCompletedRun(
+    edit.index === last && staysDue
+      ? resolveTrackedOccurrence(beforeNewestEntry(task), edit.outcome, today)
+      : { ...task, completionHistory: nextHistory }
+  );
   let nextLogs = logs;
-
-  if (edit.index === last && staysDue) {
-    if (edit.outcome === 'completed') {
-      // Was a Fail that left the reminder due; a Complete rolls it on one
-      // cycle, retiring the series if that would pass its end date —
-      // exactly what resolveScheduleTask does for a tracked Complete.
-      const rolled = addDays(entry.date, task.recurrenceDays);
-      if (task.endDate && rolled > task.endDate) next.done = true;
-      else next.dueDate = rolled;
-    } else {
-      // Was a Complete that rolled the reminder on; a stays-due Fail puts
-      // it back to being due on the occurrence it was for.
-      next.dueDate = entry.date;
-      next.done = undefined;
-    }
-  }
 
   if (edit.outcome === 'completed') {
     // Gained a completion. Only move "Last done" forward, never back, and

@@ -17,6 +17,7 @@ import { todayIso, addDays, toIsoDate } from './date';
 import { recomputeAutoMilestones } from './milestones';
 import {
   applyScheduleHistoryEdit,
+  resolveTrackedOccurrence,
   isBacklogResolution,
   lastCompletionWasBacklog,
   type ScheduleHistoryEdit,
@@ -97,7 +98,7 @@ interface DataContextValue {
   addScheduleTask: (task: ScheduleTask) => void;
   updateScheduleTask: (task: ScheduleTask) => void;
   deleteScheduleTask: (id: string) => void;
-  completeScheduleTask: (id: string) => void;
+  completeScheduleTask: (id: string, options?: { restart?: boolean }) => void;
   failScheduleTask: (id: string) => void;
   editScheduleHistory: (id: string, edit: ScheduleHistoryEdit) => void;
   addMilestone: (milestone: Milestone) => void;
@@ -443,10 +444,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // so the log shows what maintenance happened that day. No matching log
   // entry means no log entry gets created; the schedule update still
   // happens on its own.
-  // Shared by completeScheduleTask and failScheduleTask below — Complete
-  // and Fail differ only in `outcome` and in what Fail does to dueDate
-  // for a 'staysDue' tracked task, so the dueDate-advancing, endDate-
-  // retirement, and log-linking logic stays in one place rather than two
+  // Shared by completeScheduleTask and failScheduleTask below, so the
+  // log-linking and retirement logic stays in one place rather than two
   // near-identical copies that could drift.
   //
   // An untracked task keeps the exact old behavior: fallen behind, it
@@ -460,15 +459,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // instead of one click silently absorbing all three — see
   // missedCycleCount in lib/schedule.ts for the badge that counts them.
   //
-  // 'staysDue' (only meaningful on Fail, for a tracked recurring task)
-  // deliberately does NOT advance dueDate at all: the task stays due
-  // exactly where it was, because for a task like a water change, a
-  // missed cycle is a problem that should get made up, not a cycle to
-  // move past. 'moveOn' (the default, used by Complete always and by
-  // Fail unless onMissedCycle is 'staysDue') rolls forward one cycle
-  // normally — for a task like daily misting, a missed day genuinely
-  // can't be made up, so there's nothing to stay due about.
-  function resolveScheduleTask(id: string, outcome: 'completed' | 'failed') {
+  // Where a tracked task goes next, including the daily run a 'staysDue'
+  // Fail starts and the restart option for ending one, is decided by
+  // resolveTrackedOccurrence in lib/scheduleHistory.ts.
+  function resolveScheduleTask(id: string, outcome: 'completed' | 'failed', restart = false) {
     if (!activeTank) return;
     updateTank((tank) => {
       const task = tank.schedule.find((t) => t.id === id);
@@ -487,39 +481,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
           return { ...t, done: true, lastCompletedDate: today };
         }
 
-        const tracked = !!t.trackCompletionHistory;
-        const resolvedDate = t.dueDate;
-        const completionHistory = tracked
-          ? [...(t.completionHistory ?? []), { date: resolvedDate, outcome }]
-          : t.completionHistory;
-
-        const staysDue = tracked && outcome === 'failed' && t.onMissedCycle === 'staysDue';
-        if (staysDue) {
-          return { ...t, completionHistory };
+        if (t.trackCompletionHistory) {
+          const resolved = resolveTrackedOccurrence(t, outcome, today, restart);
+          return outcome === 'completed' ? { ...resolved, lastCompletedDate: today } : resolved;
         }
 
-        let next = resolvedDate;
-        if (tracked) {
-          // Resolve exactly this one cycle, regardless of how far behind
-          // the task has fallen — see the function comment above.
-          next = addDays(resolvedDate, t.recurrenceDays);
-        } else {
-          do {
-            next = addDays(next, t.recurrenceDays);
-          } while (next < today);
-        }
+        let next = t.dueDate;
+        do {
+          next = addDays(next, t.recurrenceDays);
+        } while (next < today);
 
         // Rolling forward would push past the series' own end date —
         // treat this resolution as the last one instead of producing a
         // dueDate beyond the boundary the user set.
         if (t.endDate && next > t.endDate) {
           return outcome === 'completed'
-            ? { ...t, done: true, lastCompletedDate: today, completionHistory }
-            : { ...t, done: true, completionHistory };
+            ? { ...t, done: true, lastCompletedDate: today }
+            : { ...t, done: true };
         }
         return outcome === 'completed'
-          ? { ...t, dueDate: next, lastCompletedDate: today, completionHistory }
-          : { ...t, dueDate: next, completionHistory };
+          ? { ...t, dueDate: next, lastCompletedDate: today }
+          : { ...t, dueDate: next };
       });
 
       // l.date is a full timestamp (new Date().toISOString()), so it's
@@ -547,8 +529,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
   }
 
-  function completeScheduleTask(id: string) {
-    resolveScheduleTask(id, 'completed');
+  function completeScheduleTask(id: string, options?: { restart?: boolean }) {
+    resolveScheduleTask(id, 'completed', options?.restart);
   }
 
   function failScheduleTask(id: string) {
@@ -566,7 +548,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     updateTank((tank) => {
       const task = tank.schedule.find((t) => t.id === id);
       if (!task) return tank;
-      const result = applyScheduleHistoryEdit(task, tank.logs, edit);
+      const result = applyScheduleHistoryEdit(task, tank.logs, edit, todayIso());
       if (!result) return tank;
       return {
         ...tank,

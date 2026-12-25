@@ -7,12 +7,15 @@ import type {
   LogEntry,
   Milestone,
   MilestoneType,
+  ScheduleCompletionEntry,
   ScheduleTask,
   RosterLink,
   WaterParams,
 } from '../types';
 import { seedData } from '../data/seed';
 import { getPhoto, putPhoto, makePhotoRef, isStoredPhotoRef, photoRefId } from './photoStore';
+import { addDays, todayIso } from './date';
+import { oneResultPerDay, releaseStuckStaysDue, settleCompletedRun } from './scheduleHistory';
 import { normalizeGroupName, reconcileGroups } from './rosterGroups';
 import {
   NAME_MAX_LENGTH,
@@ -75,6 +78,11 @@ function normalizeRequiredDate(raw: any, contextLabel: string): { date: string; 
   const today = new Date().toISOString().slice(0, 10);
   warnings.push(`${contextLabel} was missing a valid date in the import — defaulted to today (${today}).`);
   return { date: today, warnings };
+}
+
+// A plain calendar day, the shape lib/date.ts's helpers work on.
+function isDateOnly(raw: any): raw is string {
+  return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw);
 }
 
 // Generic optional string[] validator — dependsOn, relatedRosterItemIds,
@@ -582,7 +590,7 @@ function normalizeScheduleTask(
   if (raw.onMissedCycle !== undefined && onMissedCycle === undefined) {
     warnings.push(`${contextLabel}'s missed-cycle setting was an unexpected value in the import — dropped.`);
   }
-  let completionHistory: { date: string; outcome: 'completed' | 'failed' }[] | undefined;
+  let completionHistory: ScheduleCompletionEntry[] | undefined;
   if (Array.isArray(raw.completionHistory)) {
     const entries = raw.completionHistory.filter(
       (e: any) =>
@@ -590,12 +598,43 @@ function normalizeScheduleTask(
         typeof e.date === 'string' &&
         (e.outcome === 'completed' || e.outcome === 'failed')
     );
-    if (entries.length > 0) completionHistory = entries;
+    // nextRegularDate and shiftedDays are bookkeeping for undoing an entry;
+    // a malformed one is left out and the entry itself kept.
+    if (entries.length > 0) {
+      completionHistory = entries.map((e: any) => ({
+        date: e.date,
+        outcome: e.outcome,
+        ...(isDateOnly(e.nextRegularDate) && e.nextRegularDate > e.date ? { nextRegularDate: e.nextRegularDate } : {}),
+        ...(Number.isInteger(e.shiftedDays) && e.shiftedDays > 0 ? { shiftedDays: e.shiftedDays } : {}),
+      }));
+    }
+    if (completionHistory) {
+      const daily = oneResultPerDay(completionHistory);
+      if (daily.length !== completionHistory.length) {
+        warnings.push(`${contextLabel}'s completion history had more than one result for the same day — kept the latest for each.`);
+        completionHistory = daily;
+      }
+    }
     if (entries.length !== raw.completionHistory.length) {
       warnings.push(`${contextLabel}'s completion history had malformed entries in the import — those were dropped.`);
     }
   } else if (raw.completionHistory !== undefined) {
     warnings.push(`${contextLabel}'s completion history was an unexpected type in the import — dropped.`);
+  }
+
+  // Only means anything for a stays-due reminder partway through its daily
+  // run, so it has to fall after the due date and within one cycle of it.
+  const nextRegularDate =
+    isDateOnly(raw.nextRegularDate) &&
+    recurrenceDays !== undefined &&
+    trackCompletionHistory &&
+    onMissedCycle === 'staysDue' &&
+    raw.nextRegularDate > dueDate &&
+    raw.nextRegularDate <= addDays(dueDate, recurrenceDays)
+      ? raw.nextRegularDate
+      : undefined;
+  if (raw.nextRegularDate !== undefined && nextRegularDate === undefined) {
+    warnings.push(`${contextLabel}'s next regular date didn't fit its due date in the import — dropped.`);
   }
 
   const task: ScheduleTask = {
@@ -610,9 +649,10 @@ function normalizeScheduleTask(
     ...(trackCompletionHistory !== undefined ? { trackCompletionHistory } : {}),
     ...(onMissedCycle !== undefined ? { onMissedCycle } : {}),
     ...(completionHistory !== undefined ? { completionHistory } : {}),
+    ...(nextRegularDate !== undefined ? { nextRegularDate } : {}),
   };
 
-  return { task, warnings };
+  return { task: isDateOnly(task.dueDate) ? settleCompletedRun(releaseStuckStaysDue(task, todayIso())) : task, warnings };
 }
 
 // Backups/localStorage from before multi-tank + custom-field support won't
