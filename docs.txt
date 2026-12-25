@@ -270,6 +270,10 @@ they already know.
 - Boolean custom fields only get their own chart once they've actually
   been "Yes" at least once — a field that's always been "No" has nothing
   to show.
+- Two copy buttons turn the readings into text for the user's own AI
+  assistant: just the tank and its readings, or a detailed prompt that adds
+  targets, notes, water changes, additions and health events and asks about
+  trends. The app never calls an AI itself.
 
 **Custom tracking fields**
 - Every tank has a definable set of extra fields (number/text/boolean)
